@@ -134,6 +134,8 @@ Intentional differences:
 
 - Uses `CONTEXT.md` instead of `GLOSSARY.md`.
 - Keeps the review-stage rule generic instead of requiring `code-review`.
+- Uses established or user-specified test seams without routine confirmation.
+  Asks when the choice materially affects coverage and remains unclear, or when the user requests approval.
 
 #### `wait-what`
 
@@ -167,6 +169,9 @@ Locally authored. It has no `mattpocock/skills` source.
 
 No external upstream is recorded for the files under `docs/`; they are local policy
 documents maintained in this repository.
+
+`general-guidelines.md` distinguishes routine decisions from actions that need authorization.
+Explicit approval checkpoints in commands and skills still apply.
 
 - `general-guidelines.md`, `lint-rules.md`, `sql-plsql-rules.md`, and
   `typescript-rules.md` first appear in repository commit

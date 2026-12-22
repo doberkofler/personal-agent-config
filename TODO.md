@@ -41,12 +41,12 @@ reuse the same checks for each agent.
 
 - [ ] Add one parameterized test verifying that every generated global block contains the full
   `docs/general-guidelines.md` exactly once.
-- [ ] Investigate discoverable facts first. Pause for material ambiguity and batch independent questions.
+- [x] Investigate discoverable facts first. Pause for material ambiguity and batch independent questions.
   State consequential assumptions and reconfirm missing constraints across sessions.
-- [ ] Limit extreme brevity to chat. Use clear grammar in documentation, commits, and other deliverables.
-- [ ] Describe the expected engineering behavior, evidence, uncertainty, and independent judgment.
-  Explain measurable tradeoffs when neither option dominates. Leave subjective decisions to the user.
-- [ ] Add safeguards for destructive actions, scope changes, secrets, and sharing data with third parties.
+- [x] Limit extreme brevity to chat. Use clear grammar in documentation, commits, and other deliverables.
+- [x] Describe the expected engineering behavior, evidence, uncertainty, and independent judgment.
+  Explain material tradeoffs. Leave consequential decisions to the user.
+- [x] Add safeguards for destructive actions, scope changes, secrets, and sharing data with third parties.
 
 ### Technical standards
 
