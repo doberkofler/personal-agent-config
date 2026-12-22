@@ -147,6 +147,7 @@ class HistoryTests(unittest.TestCase):
         )
         evaluation: dict[str, object] = {
             "kind": "live-evaluation",
+            "environment": {"measurement_method": "raw-test"},
             "agent": "opencode",
             "status": "flagged",
             "cases": {
@@ -184,6 +185,7 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("| probe | flagged | 100 | 120 | 150 | 3 | 2 | 1 |", rendered)
         self.assertIn("1234567890ab", rendered)
         self.assertIn("## Recent live decisions", rendered)
+        self.assertIn("Startup estimates: raw-test", rendered)
         self.assertIn("deepseek/deepseek-flash", rendered)
         self.assertIn("| fail |", rendered)
         empty = benchmark_history.trends(self.root / "missing")

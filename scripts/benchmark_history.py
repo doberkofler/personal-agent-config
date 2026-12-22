@@ -324,9 +324,13 @@ def trends(
     latest_eval = _latest(evaluations, _always)
     latest_cases = latest_eval.get("cases") if latest_eval is not None else None
     if isinstance(latest_cases, dict):
+        env = latest_eval.get("environment") if latest_eval else None
+        method = env.get("measurement_method") if isinstance(env, dict) else None
         lines.extend(
             [
                 "## Latest live cases",
+                "",
+                f"Startup estimates: {_cell(method or 'legacy-buckets')}. Compare only within the same method.",
                 "",
                 (
                     "| Case | Status | Control tokens | Reference tokens | Candidate tokens "

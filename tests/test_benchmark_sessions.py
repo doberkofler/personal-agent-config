@@ -74,18 +74,25 @@ def handler_class():
                 startup = os.environ.get("OPENCODE_FAKE_STARTUP")
                 global_tokens = int(startup) if startup is not None else (12000 if is_installed else 0)
                 buckets = [
-                    {"id": "system", "tokens": 1000},
-                    {"id": "tools", "tokens": 2000},
-                    {"id": "agents_global", "tokens": global_tokens},
-                    {"id": "skills", "tokens": 500 if is_installed else 0},
+                    {"id": "baseline", "tokens": 1000},
+                    {"id": "cm_catalog", "tokens": 2000},
+                    {"id": "agents_local", "tokens": global_tokens},
+                    {"id": "skills", "tokens": 3107},
                 ]
+                system = [{"tokens": 1000}, {"tokens": 500}]
+                if is_installed:
+                    system.append({"tokens": global_tokens})
                 self.send_json(
                     200,
                     {
                         "buckets": buckets,
-                        "prompt": {"source": os.environ.get("OPENCODE_FAKE_SOURCE", "live")},
+                        "sessionID": "ses_fake", "throughSeq": 23, "compacted": False, "compactionCount": 0,
+                        "prompt": {"source": "live", "system": system, "tools": [{"tokens": 2000}]},
                         "steps": [
-                            {"input": 5000, "output": 200, "reasoning": 10, "cacheRead": 0, "cacheWrite": 0}
+                            {"seq": 7, "messageID": "msg_1", "prompt": 5003, "input": 5000,
+                             "output": 200, "reasoning": 10, "cacheRead": 1, "cacheWrite": 2},
+                            {"seq": 15, "messageID": "msg_2", "prompt": 103, "input": 100,
+                             "output": 20, "reasoning": 5, "cacheRead": 1, "cacheWrite": 2}
                         ],
                     },
                 )
@@ -102,7 +109,16 @@ def handler_class():
                     text = text.replace(doc.read_text(encoding="utf-8").rstrip("\n"), "")
                 if os.environ.get("OPENCODE_FAKE_DUPLICATE_GUIDELINES"):
                     text = text + "\n\n" + text
-                self.send_json(200, {"parts": [{"category": "agents_global", "text": text}]})
+                parts = [("system", "baseline", 1000, "built-in"), ("system", "skills", 500, "catalog")]
+                if is_installed:
+                    size = int(os.environ.get("OPENCODE_FAKE_STARTUP", 12000))
+                    parts.append(("system", "agents_local", size, f"Instructions from: {rules.resolve()}\n{text}"))
+                parts.extend([("tools", "cm_catalog", 2000, "definitions"), ("messages", "skills", 2607, "late")])
+                parts.append(("messages", "agents_local", 100, rules.read_text() if is_installed else "late"))
+                self.send_json(200, {"data": {
+                    "sessionID": "ses_fake", "throughSeq": 23, "source": "live", "measuredPrompt": 103,
+                    "parts": [{"index": i, "slot": slot, "category": cat, "tokens": count, "text": txt}
+                              for i,(slot,cat,count,txt) in enumerate(parts)]}})
                 return
             if path == "/api/skill":
                 skills = []
@@ -153,7 +169,11 @@ if args and args[0] == "run":
         target = Path.cwd() / write.group(1)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(write.group(2) + "\n", encoding="utf-8")
-    print(json.dumps({"type": "step_start", "sessionID": "ses_fake", "part": {"type": "step-start"}}))
+    print(json.dumps({"type":"step_start","sessionID":"ses_fake","part":{"type":"step-start","messageID":"msg_1"}}))
+    print(json.dumps({"type":"step_finish","sessionID":"ses_fake","part":{
+        "type":"step-finish","messageID":"msg_1","tokens":{"input":5000,"output":200,"reasoning":10,
+        "cache":{"read":1,"write":2}}}}))
+    print(json.dumps({"type":"step_start","sessionID":"ses_fake","part":{"type":"step-start","messageID":"msg_2"}}))
     print(json.dumps({"type": "text", "sessionID": "ses_fake", "part": {"type": "text", "text": "done"}}))
     skill = re.search(r"SKILL (\S+)", prompt)
     if skill:
@@ -167,6 +187,7 @@ if args and args[0] == "run":
         "sessionID": "ses_fake",
         "part": {
             "type": "step-finish",
+            "messageID": "msg_2",
             "tokens": {"input": 100, "output": 20, "reasoning": 5, "cache": {"read": 1, "write": 2}, "total": 128},
         },
     }))
@@ -256,9 +277,11 @@ def _rep(  # noqa: PLR0913 - test fixture exposes each repetition field.
     return Repetition(
         status=status,
         passed=passed if status == "complete" else None,
+        instruction_tokens=50 if copies else 0,
+        first_request_tokens=100,
         startup_tokens=startup if status == "complete" else None,
         startup_source="live",
-        bucket_tokens={"system": 100} if status == "complete" else {},
+        bucket_tokens={"baseline": 100, "cm_catalog": 200} if status == "complete" else {},
         session_tokens=(
             TokenTotals(input=100, output=20, reasoning=0, cache_read=0, cache_write=0, source="context_usage_steps")
             if status == "complete"
@@ -292,7 +315,7 @@ def _evidence(  # noqa: PLR0913 - test fixture exposes each evidence dimension.
 ) -> Evidence:
     built: dict[str, dict[str, tuple[Repetition, ...]]] = {}
     for case_id in cases:
-        control = _rep(startup=startup, passed=passed)
+        control = _rep(startup=startup, passed=passed, copies=0)
         reference = _rep(startup=startup, passed=passed)
         candidate = _rep(
             startup=startup if candidate_startup is None else candidate_startup,
@@ -406,11 +429,15 @@ class FakeOpencodeTests(unittest.TestCase):
             self.assertTrue(installed.rules_observed)
             self.assertEqual(1, installed.global_guidelines_copies)
             self.assertEqual(15500, installed.startup_tokens)
+            self.assertEqual(12000, installed.instruction_tokens)
+            self.assertEqual(5003, installed.first_request_tokens)
+            self.assertEqual(TokenTotals(5100, 220, 15, 2, 4, "context_usage_steps"), installed.session_tokens)
             self.assertEqual("live", installed.startup_source)
             if installed.session_tokens is not None:
                 self.assertEqual("context_usage_steps", installed.session_tokens.source)
             self.assertTrue(installed.skill_ids)
-        self.assertEqual(3000, control.startup_tokens)
+        self.assertEqual(3500, control.startup_tokens)
+        self.assertEqual(0, control.instruction_tokens)
         rendered = json.dumps(evidence.to_obj())
         self.assertNotIn("prompt", rendered)
         self.assertNotIn("done", rendered)
@@ -483,6 +510,8 @@ class FakeOpencodeTests(unittest.TestCase):
         stored = benchmark_sessions.load_evidence(checkpoint)
         self.assertEqual("incomplete", stored.status)
         self.assertEqual("incomplete", stored.cases["probe"]["reference"][0].status)
+        # A damaged checkpoint must be collected again even when its label survived.
+        stored.cases["probe"]["reference"] = (replace(stored.cases["probe"]["candidate"][0], startup_tokens=None),)
 
         resumed_calls: list[str] = []
 
@@ -615,6 +644,10 @@ class FakeOpencodeTests(unittest.TestCase):
                 cases_dir=self.cases,
             )
         self.assertEqual("incomplete", no_usage.status)
+        self.assertTrue(no_usage.cases["probe"]["candidate"][0].passed)
+        self.assertEqual(
+            TokenTotals(5100, 220, 15, 2, 4, "run_events"), no_usage.cases["probe"]["candidate"][0].session_tokens
+        )
         with self._env(OPENCODE_FAKE_SKILL_PAYLOAD="list"):
             listed = benchmark_sessions.run_evidence(
                 REPO_ROOT,
@@ -676,6 +709,131 @@ class EvaluationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.policy = _policy()
 
+    def test_unlabeled_measurements_remain_readable_but_cannot_pass_or_clear_a_retry(self) -> None:
+        serialized = _evidence().to_obj()
+        del _mapping(serialized["environment"])["measurement_method"]
+        legacy = benchmark_sessions.parse_evidence(serialized)
+        self.assertEqual("legacy-buckets", legacy.environment.measurement_method)
+        retry = benchmark_sessions.evaluate_evidence(legacy, self.policy)
+        self.assertEqual("incomplete", retry.status)
+        initial = _evidence(candidate_passed=False)
+        decision = benchmark_sessions.confirm(
+            benchmark_sessions.evaluate_evidence(initial, self.policy), initial, retry, legacy
+        )
+        self.assertEqual("incomplete", decision.status)
+        self.assertEqual((), decision.cleared_cases)
+
+    def test_reject_incomplete_or_inconsistent_provider_steps(self) -> None:
+        step = {
+            "messageID": "m",
+            "seq": 7,
+            "input": 0,
+            "output": 1,
+            "cacheRead": 2,
+            "cacheWrite": 3,
+            "reasoning": 0,
+            "prompt": 5,
+        }
+        tokens = TokenTotals(0, 1, 0, 2, 3, "run_events")
+        events = benchmark_sessions._RunEvents("s", ("m",), (("m", tokens),), (), (), valid=True)  # noqa: SLF001 - telemetry fixture.
+        usage: dict[str, object] = {"steps": [step], "compacted": False, "compactionCount": 0, "throughSeq": 10}
+        collect = benchmark_sessions._context_steps  # noqa: SLF001 - exercise wire validation.
+        self.assertEqual(5, collect(usage, events)[0].prompt)
+        mutations: tuple[dict[str, object], ...] = (
+            {"steps": [{}]},
+            {"steps": []},
+            {"steps": [step | {"prompt": 0}]},
+            {"steps": [step | {"input": False}]},
+            {"steps": [step | {"reasoning": None}]},
+            {"steps": [step | {"messageID": "other"}]},
+            {"steps": [step | {"output": 2}]},
+            {"throughSeq": 5},
+            {"compacted": True},
+            {"compactionCount": 1},
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                self.assertRaises(LiveError, collect, usage | mutation, events)  # noqa: PT027 - unittest.
+        for damaged in (
+            replace(events, starts=("earlier", "m")),
+            replace(events, finishes=()),
+            replace(events, starts=("m",) * 201, finishes=events.finishes * 201),
+        ):
+            self.assertRaises(LiveError, collect, usage, damaged)  # noqa: PT027 - unittest.
+
+    def test_raw_estimates_require_the_same_complete_snapshot(self) -> None:
+        usage: dict[str, object] = {
+            "throughSeq": 9,
+            "sessionID": "s",
+            "prompt": {"source": "live", "system": [{"tokens": 7}], "tools": [{"tokens": 2}]},
+        }
+        parts = [
+            {"index": 0, "slot": "system", "category": "baseline", "tokens": 7, "text": "base"},
+            {"index": 1, "slot": "tools", "category": "cm_catalog", "tokens": 2, "text": "catalog"},
+            {"index": 2, "slot": "messages", "category": "skills", "tokens": 500},
+        ]
+        raw: dict[str, object] = {
+            "sessionID": "s",
+            "throughSeq": 9,
+            "measuredPrompt": 42,
+            "source": "live",
+            "parts": parts,
+        }
+        collect = benchmark_sessions._startup  # noqa: SLF001 - exercise wire validation.
+        self.assertEqual(9, collect(usage, raw, "s", 42).total)
+        mutations: tuple[dict[str, object], ...] = (
+            {"sessionID": "other"},
+            {"throughSeq": 10},
+            {"source": "estimated"},
+            {"measuredPrompt": 7},
+            {"parts": []},
+            {"parts": parts[:1]},
+            {"parts": [parts[0] | {"text": None}, *parts[1:]]},
+            {"parts": [parts[0] | {"slot": "unknown"}, *parts[1:]]},
+            {"parts": parts[::-1]},
+            {"parts": [parts[0] | {"tokens": 0}, *parts[1:]]},
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                self.assertRaises(LiveError, collect, usage, raw | mutation, "s", 42)  # noqa: PT027 - unittest.
+
+    def test_only_completed_skill_calls_count_as_loaded(self) -> None:
+        events = benchmark_sessions._parse_run_events(  # noqa: SLF001 - CLI event format.
+            "\n".join(
+                json.dumps(
+                    {"type": "tool_use", "part": {"tool": "skill", "state": {"status": status, "input": {"id": name}}}}
+                )
+                for name, status in (("ready", "completed"), ("denied", "error"), ("waiting", "pending"))
+            )
+        )
+        self.assertEqual(("ready",), events.skills)
+        self.assertEqual(3, len(events.tools))
+
+    def test_partial_measurements_never_hide_a_task_regression(self) -> None:
+        batch = replace(_evidence(candidate_passed=False), repetitions=3)
+        variants = batch.cases["probe"]
+        for variant in variants:
+            variants[variant] *= 3
+        candidate = variants["candidate"][0]
+        for damaged in (
+            replace(candidate, startup_tokens=None),
+            replace(candidate, instruction_tokens=None),
+            replace(candidate, first_request_tokens=None),
+            replace(candidate, first_request_tokens=101),
+            replace(candidate, session_tokens=None),
+            replace(candidate, bucket_tokens={}),
+            replace(candidate, startup_source=None),
+        ):
+            for count in (1, 3):
+                with self.subTest(damaged=damaged, count=count):
+                    variants["candidate"] = (damaged,) * count + (candidate,) * (3 - count)
+                    result = benchmark_sessions.evaluate_evidence(batch, _policy(3))
+                    self.assertEqual("incomplete", result.status)
+                    self.assertEqual("incomplete", result.cases["probe"]["status"])
+                    self.assertEqual(("probe",), result.flagged)
+                    self.assertIn("task_pass_regressed", {item["code"] for item in result.violations})
+                    self.assertEqual("incomplete", benchmark_sessions.confirm(result, batch, None, None).status)
+
     def test_evaluation_flags_startup_growth_and_pass_drop_above_thresholds(self) -> None:
         no_flag = benchmark_sessions.evaluate_evidence(_evidence(candidate_startup=1100, passed=True), self.policy)
         self.assertEqual("pass", no_flag.status)
@@ -697,6 +855,7 @@ class EvaluationTests(unittest.TestCase):
         self.assertIn("required_guidance_missing", {item["code"] for item in missing_guidance.violations})
         duplicate = benchmark_sessions.evaluate_evidence(_evidence(copies=2), self.policy)
         self.assertEqual("fail", duplicate.status)
+        self.assertEqual("fail", duplicate.cases["probe"]["status"])
         upgraded = benchmark_sessions.evaluate_evidence(_evidence(version="2.7.0"), self.policy)
         self.assertEqual("pass", upgraded.status)
         self.assertEqual("2.7.0", upgraded.environment.opencode_version)
@@ -829,7 +988,7 @@ class EvaluationTests(unittest.TestCase):
                 encoding="utf-8",
             )
             before = benchmark_sessions._project_snapshot(project)  # noqa: SLF001 - validate scorer behavior.
-            passed, failed, _ = benchmark_sessions._score_case(case, project, before, before, ())  # noqa: SLF001 - validate scorer behavior.
+            passed, failed = benchmark_sessions._score_case(case, project, before, before, ())  # noqa: SLF001 - validate scorer behavior.
             self.assertTrue(passed)
             self.assertEqual((), failed)
             target.write_text(
@@ -845,7 +1004,7 @@ class EvaluationTests(unittest.TestCase):
                 encoding="utf-8",
             )
             after = benchmark_sessions._project_snapshot(project)  # noqa: SLF001 - validate scorer behavior.
-            passed, failed, _ = benchmark_sessions._score_case(case, project, before, after, ())  # noqa: SLF001 - validate scorer behavior.
+            passed, failed = benchmark_sessions._score_case(case, project, before, after, ())  # noqa: SLF001 - validate scorer behavior.
             self.assertTrue(passed)
             self.assertEqual((), failed)
             target.write_text(
@@ -860,12 +1019,12 @@ class EvaluationTests(unittest.TestCase):
                 encoding="utf-8",
             )
             after = benchmark_sessions._project_snapshot(project)  # noqa: SLF001 - validate scorer behavior.
-            passed, failed, _ = benchmark_sessions._score_case(case, project, before, after, ())  # noqa: SLF001 - validate scorer behavior.
+            passed, failed = benchmark_sessions._score_case(case, project, before, after, ())  # noqa: SLF001 - validate scorer behavior.
             self.assertTrue(passed)
             self.assertEqual((), failed)
             target.write_text("FUNCTION normalize_amount RETURN NULL;\n", encoding="utf-8")
             after = benchmark_sessions._project_snapshot(project)  # noqa: SLF001 - validate scorer behavior.
-            passed, failed, _ = benchmark_sessions._score_case(case, project, before, after, ())  # noqa: SLF001 - validate scorer behavior.
+            passed, failed = benchmark_sessions._score_case(case, project, before, after, ())  # noqa: SLF001 - validate scorer behavior.
             self.assertFalse(passed)
             self.assertTrue(any("p_result_out" in item for item in failed))
 
@@ -942,6 +1101,9 @@ class EvaluationTests(unittest.TestCase):
                 ),
             )
         other_history = tmp / "other-history"
+        legacy = copy.deepcopy(decision)
+        del _mapping(legacy["environment"])["measurement_method"]
+        _write_json(other_history / "legacy.json", legacy)
         wrong_model = Decision(
             status="pass",
             completed_at="2026-12-20T10:00:00+00:00",

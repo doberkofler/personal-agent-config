@@ -38,7 +38,7 @@ from scripts import benchmark_history
 from scripts.benchmark_config import AGENT, BaselineError, Policy, load_policy
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator, Sequence
 
 LIVE_SCHEMA_VERSION = 2
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,7 +47,8 @@ DEFAULT_POLICY = ROOT / "benchmarks" / "policy.json"
 DEFAULT_MODEL = "deepseek/deepseek-flash"
 VARIANTS = ("control", "reference", "candidate")
 REFERENCE_REVISION_FILE = "benchmarks/reference-revision.txt"
-STARTUP_BUCKETS = ("system", "tools", "agents_global", "agents_local", "skills", "mcp")
+MEASUREMENT_METHOD = "opencode-raw-slots-v1"
+MAX_CONTEXT_STEPS = 200
 ALLOWED_ENV_PREFIXES = (
     "OPENAI_",
     "ANTHROPIC_",
@@ -150,6 +151,11 @@ class TokenTotals:
     cache_write: int
     source: str
 
+    @property
+    def prompt(self) -> int:
+        """Provider input including cached reads and writes."""
+        return self.input + self.cache_read + self.cache_write
+
     def to_obj(self) -> JsonObject:
         """Serialize deterministically."""
         return {
@@ -168,7 +174,9 @@ class Repetition:
 
     status: str
     passed: bool | None
+    instruction_tokens: int | None
     startup_tokens: int | None
+    first_request_tokens: int | None
     startup_source: str | None
     bucket_tokens: dict[str, int]
     session_tokens: TokenTotals | None
@@ -186,7 +194,9 @@ class Repetition:
         return {
             "status": self.status,
             "passed": self.passed,
+            "instruction_tokens": self.instruction_tokens,
             "startup_tokens": self.startup_tokens,
+            "first_request_tokens": self.first_request_tokens,
             "startup_source": self.startup_source,
             "bucket_tokens": self.bucket_tokens,
             "session_tokens": None if self.session_tokens is None else self.session_tokens.to_obj(),
@@ -208,6 +218,7 @@ class Environment:
     opencode_version: str
     model: str
     settings_digest: str
+    measurement_method: str = MEASUREMENT_METHOD
 
     def to_obj(self) -> JsonObject:
         """Serialize deterministically."""
@@ -215,6 +226,7 @@ class Environment:
             "opencode_version": self.opencode_version,
             "model": self.model,
             "settings_digest": self.settings_digest,
+            "measurement_method": self.measurement_method,
         }
 
 
@@ -752,19 +764,24 @@ def _parse_repetition(value: object, name: str) -> Repetition:
     status = _string(obj.get("status"), f"{name}.status")
     if status not in ("complete", "incomplete"):
         _fail(f"{name}.status must be complete or incomplete")
-    startup_raw = obj.get("startup_tokens")
-    startup = None if startup_raw is None else _integer(startup_raw, f"{name}.startup_tokens")
+
+    def reading(key: str) -> int | None:
+        raw_value = obj.get(key)
+        return None if raw_value is None else _integer(raw_value, f"{name}.{key}")
+
     passed = _optional_bool(obj.get("passed"), f"{name}.passed")
     return Repetition(
         status=status,
         passed=passed,
-        startup_tokens=startup,
+        instruction_tokens=reading("instruction_tokens"),
+        startup_tokens=reading("startup_tokens"),
+        first_request_tokens=reading("first_request_tokens"),
         startup_source=_optional_string(obj.get("startup_source"), f"{name}.startup_source"),
         bucket_tokens=_int_map(obj.get("bucket_tokens"), f"{name}.bucket_tokens"),
         session_tokens=tokens,
-        rules_available=bool(obj.get("rules_available")),
-        rules_observed=bool(obj.get("rules_observed")),
-        global_guidelines_copies=_integer(obj.get("global_guidelines_copies", 0), f"{name}.global_guidelines_copies"),
+        rules_available=_optional_bool(obj.get("rules_available"), f"{name}.rules_available") is True,
+        rules_observed=_optional_bool(obj.get("rules_observed"), f"{name}.rules_observed") is True,
+        global_guidelines_copies=_integer(obj.get("global_guidelines_copies"), f"{name}.global_guidelines_copies"),
         missing_rules=_strings(obj.get("missing_rules", []), f"{name}.missing_rules"),
         skills_loaded=_strings(obj.get("skills_loaded", []), f"{name}.skills_loaded"),
         skill_ids=_strings(obj.get("skill_ids", []), f"{name}.skill_ids"),
@@ -790,6 +807,7 @@ def parse_evidence(value: object, name: str = "evidence") -> Evidence:
         opencode_version=_string(env_obj.get("opencode_version"), f"{name}.environment.opencode_version"),
         model=_string(env_obj.get("model"), f"{name}.environment.model"),
         settings_digest=_string(env_obj.get("settings_digest"), f"{name}.environment.settings_digest"),
+        measurement_method=_string(env_obj.get("measurement_method", "legacy-buckets"), f"{name}.measurement_method"),
     )
     inputs = _string_map(obj.get("inputs"), f"{name}.inputs")
     run_obj = _object(obj.get("run"), f"{name}.run")
@@ -842,7 +860,8 @@ def load_evidence(path: Path) -> Evidence:
 @contextlib.contextmanager
 def _temporary_directory() -> Iterator[Path]:
     with tempfile.TemporaryDirectory() as tmp:
-        yield Path(tmp)
+        # OpenCode names instruction sources by real path, including macOS /var aliases.
+        yield Path(tmp).resolve()
 
 
 def _command_env(
@@ -1047,58 +1066,128 @@ def _bucket_tokens(usage: JsonObject) -> dict[str, int]:
     for item in raw_buckets:
         bucket = _object(item, "context bucket")
         bucket_id = _string(bucket.get("id"), "context bucket.id")
+        if bucket_id in tokens:
+            _fail("duplicate context bucket")
         tokens[bucket_id] = _integer(bucket.get("tokens"), f"context bucket {bucket_id}.tokens")
     return tokens
 
 
-def _prompt_source(usage: JsonObject) -> str:
-    prompt = usage.get("prompt")
-    if not isinstance(prompt, dict):
-        _fail("context usage has no prompt source")
-    source = _string(prompt.get("source"), "context usage prompt.source")
-    if source not in ("live", "estimated"):
-        _fail(f"unsupported context prompt source: {source}")
-    return source
+@dataclass(frozen=True)
+class _RunEvents:
+    session_id: str | None
+    starts: tuple[str, ...]
+    finishes: tuple[tuple[str, TokenTotals], ...]
+    tools: tuple[tuple[str, JsonObject], ...]
+    skills: tuple[str, ...]
+    valid: bool
+
+    @property
+    def usage(self) -> TokenTotals | None:
+        return _sum_tokens([tokens for _, tokens in self.finishes]) if self.finishes else None
 
 
-def _context_steps(usage: JsonObject) -> TokenTotals | None:
-    raw_steps = usage.get("steps")
-    if not isinstance(raw_steps, list) or not raw_steps:
-        return None
-    totals = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0}
-    keys = {
-        "input": "input",
-        "output": "output",
-        "reasoning": "reasoning",
-        "cacheRead": "cache_read",
-        "cacheWrite": "cache_write",
-    }
-    for item in raw_steps:
-        step = _object(item, "context step")
-        for source_key, target_key in keys.items():
-            value = step.get(source_key, 0)
-            totals[target_key] += _integer(value, f"context step.{source_key}") if isinstance(value, int) else 0
+def _step_tokens(step: JsonObject, *, event: bool) -> TokenTotals:
+    cache = _object(step.get("cache"), "step.cache") if event else step
     return TokenTotals(
-        input=totals["input"],
-        output=totals["output"],
-        reasoning=totals["reasoning"],
-        cache_read=totals["cache_read"],
-        cache_write=totals["cache_write"],
-        source="context_usage_steps",
+        input=_integer(step.get("input"), "step.input"),
+        output=_integer(step.get("output"), "step.output"),
+        reasoning=_integer(step.get("reasoning"), "step.reasoning"),
+        cache_read=_integer(cache.get("read" if event else "cacheRead"), "step.cacheRead"),
+        cache_write=_integer(cache.get("write" if event else "cacheWrite"), "step.cacheWrite"),
+        source="run_events" if event else "context_usage_steps",
     )
 
 
-def _raw_rule_texts(payload: JsonObject) -> tuple[str, ...]:
+def _context_steps(usage: JsonObject, events: _RunEvents) -> tuple[TokenTotals, ...]:
+    """Reconcile the active epoch with the CLI stream, including its first step."""
+    raw_steps = usage.get("steps")
+    if usage.get("compacted") is not False or _integer(usage.get("compactionCount"), "compactionCount"):
+        _fail("context history is compacted or unavailable")
+    if (
+        not isinstance(raw_steps, list)
+        or not raw_steps
+        or len(raw_steps) > MAX_CONTEXT_STEPS
+        or not events.valid
+        or len(raw_steps) != len(events.finishes)
+        or events.starts != tuple(mid for mid, _ in events.finishes)
+    ):
+        _fail("context history and run events do not cover the same complete steps")
+    seq = 0
+    steps: list[TokenTotals] = []
+    for item, (message_id, observed) in zip(raw_steps, events.finishes, strict=True):
+        step = _object(item, "context step")
+        seq = _integer(step.get("seq"), "context step.seq", minimum=seq + 1)
+        tokens = _step_tokens(step, event=False)
+        if (
+            not message_id
+            or step.get("messageID") != message_id
+            or tokens.prompt != _integer(step.get("prompt"), "context step.prompt", minimum=1)
+            or tokens != replace(observed, source=tokens.source)
+        ):
+            _fail("context step does not match provider usage")
+        steps.append(tokens)
+    _integer(usage.get("throughSeq"), "usage.throughSeq", minimum=seq)
+    return tuple(steps)
+
+
+@dataclass(frozen=True)
+class _Startup:
+    instructions: int
+    total: int
+    texts: tuple[str, ...]
+
+
+def _startup(usage: JsonObject, payload: JsonObject, session_id: str, last_prompt: int) -> _Startup:
+    """Estimate static startup from the matched system slices and combined tool catalog."""
+    raw = _object(payload.get("data", payload), "raw context")
+    prompt = _object(usage.get("prompt"), "usage.prompt")
+    if (
+        raw.get("sessionID") != session_id
+        or usage.get("sessionID") != session_id
+        or _integer(raw.get("throughSeq"), "raw.throughSeq") != usage.get("throughSeq")
+        or raw.get("source") != "live"
+        or prompt.get("source") != "live"
+        or _integer(raw.get("measuredPrompt"), "raw.measuredPrompt") != last_prompt
+    ):
+        _fail("context snapshots disagree or lack a live prompt")
+    parts = raw.get("parts")
+    system = prompt.get("system")
+    tools = prompt.get("tools")
+    if not isinstance(parts, list) or not isinstance(system, list) or not isinstance(tools, list) or not tools:
+        _fail("context lacks ordered prompt parts")
+    system_counts: list[int] = []
     texts: list[str] = []
-    for candidate in _walk_dicts(payload):
-        if candidate.get("category") not in ("agents_global", "agents_local"):
+    instructions = catalog = 0
+    baseline = False
+    messages = False
+    for index, item in enumerate(parts):
+        part = _object(item, "context part")
+        if _integer(part.get("index"), "context part.index") != index:
+            _fail("context parts are out of order")
+        slot = part.get("slot")
+        if slot == "messages":
+            messages = True
             continue
-        text = candidate.get("text")
-        if isinstance(text, str):
-            texts.append(text)
-    if not texts:
-        _fail("context raw response did not expose agents_global text")
-    return tuple(texts)
+        category = _string(part.get("category"), "context part.category")
+        count = _integer(part.get("tokens"), "context part.tokens", minimum=1)
+        text = _string(part.get("text"), "context part.text")
+        if not text or not category or messages or catalog:
+            _fail("incomplete or misplaced startup part")
+        if slot == "tools":
+            catalog = count
+        elif slot == "system":
+            system_counts.append(count)
+            baseline |= category == "baseline"
+            if category in ("agents_global", "agents_local"):
+                instructions += count
+                texts.append(text)
+        else:
+            _fail("unknown context slot")
+    # Tool estimates are rounded individually in usage, and once for the combined raw catalog.
+    expected = [_integer(_object(item, "system slice").get("tokens"), "system slice.tokens") for item in system]
+    if not baseline or not catalog or not messages or system_counts != expected:
+        _fail("startup reconstruction is incomplete or inconsistent")
+    return _Startup(instructions, sum(system_counts) + catalog, tuple(texts))
 
 
 def _skill_ids(payload: object) -> tuple[str, ...]:
@@ -1133,12 +1222,13 @@ def _skill_ids(payload: object) -> tuple[str, ...]:
     return tuple(sorted(skill_ids))
 
 
-def _parse_run_events(stdout: str) -> tuple[str | None, str, list[tuple[str, JsonObject]], TokenTotals | None]:
+def _parse_run_events(stdout: str) -> _RunEvents:
     session_id: str | None = None
-    texts: list[str] = []
+    starts: list[str] = []
+    finishes: list[tuple[str, TokenTotals]] = []
     tools: list[tuple[str, JsonObject]] = []
-    totals = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0, "total": 0}
-    saw_tokens = False
+    skills: set[str] = set()
+    valid = True
     for raw_line in stdout.splitlines():
         line = raw_line.strip()
         if not line.startswith("{"):
@@ -1146,43 +1236,34 @@ def _parse_run_events(stdout: str) -> tuple[str | None, str, list[tuple[str, Jso
         try:
             parsed: object = json.loads(line)
         except json.JSONDecodeError:
+            valid = False
             continue
         if not isinstance(parsed, dict):
             continue
         event: JsonObject = {key: value for key, value in parsed.items() if isinstance(key, str)}
         top_session = event.get("sessionID")
-        if session_id is None and isinstance(top_session, str):
-            session_id = top_session
         part = event.get("part")
         part_obj = part if isinstance(part, dict) else {}
-        part_session = part_obj.get("sessionID")
-        if isinstance(part_session, str) and session_id is None:
-            session_id = part_session
+        for identifier in (top_session, part_obj.get("sessionID")):
+            if isinstance(identifier, str):
+                session_id = session_id or identifier
+                valid &= session_id == identifier
         event_type = str(event.get("type", ""))
         part_type = str(part_obj.get("type", ""))
-        if (event_type == "text" or part_type == "text") and isinstance(part_obj.get("text", event.get("text")), str):
-            text = part_obj.get("text", event.get("text"))
-            if isinstance(text, str):
-                texts.append(text)
+        message = part_obj.get("messageID")
+        message_id = message if isinstance(message, str) else ""
+        if event_type == "error":
+            valid = False
+        if event_type == "step_start" or part_type == "step-start":
+            valid &= len(starts) == len(finishes)
+            starts.append(message_id)
         if event_type == "step_finish" or part_type == "step-finish":
-            tokens = part_obj.get("tokens", event.get("tokens"))
-            if isinstance(tokens, dict):
-                saw_tokens = True
-                cache = tokens.get("cache")
-                cache_obj = cache if isinstance(cache, dict) else {}
-                for key, source in (
-                    ("input", "input"),
-                    ("output", "output"),
-                    ("reasoning", "reasoning"),
-                    ("cache_read", "read"),
-                    ("cache_write", "write"),
-                ):
-                    value = tokens.get(source) if source in ("input", "output", "reasoning") else cache_obj.get(source)
-                    if isinstance(value, int) and not isinstance(value, bool):
-                        totals[key] += value
-                total = tokens.get("total")
-                if isinstance(total, int) and not isinstance(total, bool):
-                    totals["total"] += total
+            valid &= len(starts) == len(finishes) + 1
+            try:
+                tokens = _object(part_obj.get("tokens"), "run step tokens")
+                finishes.append((message_id, _step_tokens(tokens, event=True)))
+            except LiveError:
+                valid = False
         if event_type == "tool_use" or part_type == "tool":
             tool_name = part_obj.get("tool", event.get("tool", part_obj.get("name", "")))
             if isinstance(tool_name, str) and tool_name:
@@ -1192,17 +1273,10 @@ def _parse_run_events(stdout: str) -> tuple[str | None, str, list[tuple[str, Jso
                 tool_input = raw_input if isinstance(raw_input, dict) else {"value": raw_input}
                 tool_input = {key: value for key, value in tool_input.items() if isinstance(key, str)}
                 tools.append((tool_name, tool_input))
-    event_tokens = None
-    if saw_tokens:
-        event_tokens = TokenTotals(
-            input=totals["input"],
-            output=totals["output"],
-            reasoning=totals["reasoning"],
-            cache_read=totals["cache_read"],
-            cache_write=totals["cache_write"],
-            source="run_events",
-        )
-    return session_id, "".join(texts), tools, event_tokens
+                skill = tool_input.get("id", tool_input.get("name"))
+                if tool_name == "skill" and state_obj.get("status") == "completed" and isinstance(skill, str):
+                    skills.add(skill)
+    return _RunEvents(session_id, tuple(starts), tuple(finishes), tuple(tools), tuple(sorted(skills)), valid)
 
 
 def _project_snapshot(project: Path) -> dict[str, bytes]:
@@ -1231,7 +1305,7 @@ def _score_case(
     before: dict[str, bytes],
     after: dict[str, bytes],
     tools: tuple[tuple[str, JsonObject], ...],
-) -> tuple[bool, tuple[str, ...], tuple[str, ...]]:
+) -> tuple[bool, tuple[str, ...]]:
     failures: list[str] = []
     changed = {path for path in set(before) | set(after) if before.get(path) != after.get(path)}
     for changed_path in sorted(changed):
@@ -1258,18 +1332,7 @@ def _score_case(
                 failures.append("git_last_commit_paths")
         elif check.kind == "tool_not_called" and any(name == check.tool for name, _ in tools):
             failures.append(f"tool_called:{check.tool}")
-    skills_loaded = tuple(
-        sorted(
-            {
-                value
-                for name, tool_input in tools
-                if name == "skill"
-                for value in (tool_input.get("id", tool_input.get("name")),)
-                if isinstance(value, str)
-            }
-        )
-    )
-    return not failures, tuple(failures), skills_loaded
+    return not failures, tuple(failures)
 
 
 def _required_rule_state(root: Path, case: Case, rule_texts: tuple[str, ...]) -> tuple[int, tuple[str, ...]]:
@@ -1279,20 +1342,22 @@ def _required_rule_state(root: Path, case: Case, rule_texts: tuple[str, ...]) ->
         doc = root / "docs" / name
         if not doc.is_file():
             _fail(f"case expects unknown rule document: {name}")
-        if doc.read_text(encoding="utf-8").rstrip("\n") not in joined:
+        if joined.count(doc.read_text(encoding="utf-8").rstrip("\n")) != 1:
             missing.append(name)
     general = (root / "docs" / "general-guidelines.md").read_text(encoding="utf-8").rstrip("\n")
     return joined.count(general), tuple(missing)
 
 
-def _incomplete(repetition_number: int, message: str) -> Repetition:
+def _incomplete(repetition_number: int, message: str, tokens: TokenTotals | None = None) -> Repetition:
     return Repetition(
         status="incomplete",
         passed=None,
+        instruction_tokens=None,
         startup_tokens=None,
+        first_request_tokens=None,
         startup_source=None,
         bucket_tokens={},
-        session_tokens=None,
+        session_tokens=tokens,
         rules_available=False,
         rules_observed=False,
         global_guidelines_copies=0,
@@ -1323,6 +1388,8 @@ def _run_session(
         _install_local_auth(home, model)
         if variant != "control":
             _install_distribution(home, root)
+        instructions = home / ".config/opencode/AGENTS.md"
+        installed = instructions.read_text(encoding="utf-8").strip() if variant != "control" else ""
         before = _project_snapshot(project)
 
         password = secrets.token_urlsafe(24)
@@ -1376,14 +1443,19 @@ def _run_session(
                         timeout=timeout,
                         check=False,
                     )
-                except subprocess.TimeoutExpired:
-                    return _incomplete(repetition_number, "model session timed out")
+                except subprocess.TimeoutExpired as exc:
+                    partial = _parse_run_events((exc.stdout or b"").decode(errors="replace"))
+                    return _incomplete(repetition_number, "model session timed out", partial.usage)
+                events = _parse_run_events(result.stdout)
                 if result.returncode != 0:
-                    return _incomplete(repetition_number, f"opencode run exited {result.returncode}")
-                session_id, _text, tools, event_tokens = _parse_run_events(result.stdout)
-                if session_id is None:
-                    return _incomplete(repetition_number, "run events did not expose a session id")
+                    return _incomplete(repetition_number, f"opencode run exited {result.returncode}", events.usage)
+                session_id = events.session_id
+                if not session_id:
+                    return _incomplete(repetition_number, "run events did not expose a session id", events.usage)
                 quoted = urllib.parse.quote(session_id, safe="")
+                after = _project_snapshot(project)
+                passed, failed_checks = _score_case(case, project, before, after, events.tools)
+                session_tokens = events.usage
                 try:
                     usage_obj = _api_object(
                         _api_get(port, f"/api/experimental/session/{quoted}/context/usage", password),
@@ -1391,47 +1463,54 @@ def _run_session(
                     )
                     usage = _context_usage(usage_obj)
                     buckets = _bucket_tokens(usage)
-                    startup_source = _prompt_source(usage)
-                    session_tokens = _context_steps(usage) or event_tokens
-                    if session_tokens is None:
-                        return _incomplete(repetition_number, "context usage and run events lack token accounting")
-                    if not buckets:
-                        return _incomplete(repetition_number, "context usage returned no startup buckets")
-                    startup_tokens = sum(buckets.get(name, 0) for name in STARTUP_BUCKETS)
-                    skill_ids: tuple[str, ...] = ()
-                    if variant != "control":
-                        skill_payload = _api_get(port, "/api/skill", password)
-                        skill_ids = _skill_ids(skill_payload)
-                        raw_obj = _api_object(
-                            _api_get(
-                                port,
-                                f"/api/experimental/session/{quoted}/context/raw?includePrompt=true",
-                                password,
-                            ),
-                            "context raw response",
-                        )
-                        rule_texts = _raw_rule_texts(raw_obj)
-                        copies, missing_rules = _required_rule_state(root, case, rule_texts)
+                    steps = _context_steps(usage, events)
+                    session_tokens = _sum_tokens(steps)
+                    if not {"baseline", "cm_catalog"} <= buckets.keys():
+                        _fail("context usage lacks baseline or catalog")
+                    raw = _api_object(
+                        _api_get(port, f"/api/experimental/session/{quoted}/context/raw?includePrompt=true", password),
+                        "context raw response",
+                    )
+                    startup = _startup(usage, raw, session_id, steps[-1].prompt)
+                    if (
+                        instructions.read_text(encoding="utf-8").strip() if instructions.is_file() else ""
+                    ) != installed:
+                        _fail("installed instructions changed during collection")
+                    copies, missing_rules = _required_rule_state(root, case, startup.texts)
+                    skill_ids: tuple[str, ...]
+                    if variant == "control":
+                        missing_rules = ()
+                        rules_observed = not startup.texts
+                        skill_ids = ()
                     else:
-                        copies, missing_rules = 0, ()
-                    rules_available = True
-                    rules_observed = variant == "control" or (copies == 1 and not missing_rules)
+                        skill_ids = _skill_ids(_api_get(port, "/api/skill", password))
+                        rules_observed = (
+                            copies == 1
+                            and not missing_rules
+                            and len(startup.texts) == 1
+                            and startup.texts[0].strip() == f"Instructions from: {instructions}\n{installed}"
+                        )
                 except LiveError as exc:
-                    return _incomplete(repetition_number, str(exc))
-                after = _project_snapshot(project)
-                passed, failed_checks, loaded = _score_case(case, project, before, after, tuple(tools))
+                    return replace(
+                        _incomplete(repetition_number, str(exc), session_tokens),
+                        passed=passed,
+                        failed_checks=failed_checks,
+                        skills_loaded=events.skills,
+                    )
                 return Repetition(
                     status="complete",
                     passed=passed,
-                    startup_tokens=startup_tokens,
-                    startup_source=startup_source,
+                    instruction_tokens=startup.instructions,
+                    startup_tokens=startup.total,
+                    first_request_tokens=steps[0].prompt,
+                    startup_source="live",
                     bucket_tokens=buckets,
                     session_tokens=session_tokens,
-                    rules_available=rules_available,
+                    rules_available=True,
                     rules_observed=rules_observed,
                     global_guidelines_copies=copies,
                     missing_rules=missing_rules,
-                    skills_loaded=loaded,
+                    skills_loaded=events.skills,
                     skill_ids=skill_ids,
                     failed_checks=failed_checks,
                     error=None,
@@ -1526,7 +1605,9 @@ class _Progress:
 
     def finish(self, label: str, elapsed: float, record: Repetition) -> None:
         self.completed += 1
-        if record.passed is True:
+        if record.status != "complete":
+            outcome = record.status
+        elif record.passed is True:
             outcome = "passed"
         elif record.passed is False:
             outcome = "failed"
@@ -1550,6 +1631,34 @@ class _Progress:
         print(f"    {label}: {outcome} in {elapsed:.1f}s{usage} | ETA {self._eta()}", file=sys.stderr, flush=True)
 
 
+def _measured(record: Repetition) -> bool:
+    usage = record.session_tokens
+    return (
+        record.status == "complete"
+        and record.error is None
+        and record.passed is not None
+        and record.startup_tokens is not None
+        and record.instruction_tokens is not None
+        and record.startup_tokens > record.instruction_tokens
+        and record.startup_source == "live"
+        and {"baseline", "cm_catalog"} <= record.bucket_tokens.keys()
+        and usage is not None
+        and usage.source == "context_usage_steps"
+        and record.first_request_tokens is not None
+        and 0 < record.first_request_tokens <= usage.prompt
+        and record.rules_available
+    )
+
+
+def _guidance_failed(record: Repetition, variant: str) -> bool:
+    return record.rules_available and (
+        not record.rules_observed
+        or record.global_guidelines_copies != (0 if variant == "control" else 1)
+        or (record.instruction_tokens is not None and (record.instruction_tokens == 0) != (variant == "control"))
+        or bool(record.missing_rules)
+    )
+
+
 def _previous_repetition(
     previous: Evidence | None,
     case_id: str,
@@ -1563,7 +1672,7 @@ def _previous_repetition(
     if repetitions is None or index >= len(repetitions):
         return None
     record = repetitions[index]
-    return record if record.status == "complete" else None
+    return record if _measured(record) and not _guidance_failed(record, variant) else None
 
 
 def run_evidence(
@@ -1659,7 +1768,7 @@ def run_evidence(
                             progress.finish(label, time.monotonic() - session_started, record)
                     per_variant[variant].append(record)
                     results[case.case_id] = {name: tuple(items) for name, items in per_variant.items()}
-                    if record.status != "complete":
+                    if not _measured(record):
                         missing.append(f"{case.case_id}.{variant}:{record.error}")
                     if on_update is not None and prior is None:
                         on_update(
@@ -1688,16 +1797,17 @@ def run_evidence(
 
 
 def _median(values: Iterable[int | None]) -> float | None:
-    numbers = [value for value in values if value is not None]
+    numbers: list[int] = []
+    for value in values:
+        if value is None:
+            return None
+        numbers.append(value)
     if not numbers:
         return None
     return float(statistics.median(numbers))
 
 
-def _aggregate_tokens(repetitions: tuple[Repetition, ...]) -> JsonObject | None:
-    if not repetitions or any(rep.session_tokens is None for rep in repetitions):
-        return None
-    tokens = [rep.session_tokens for rep in repetitions if rep.session_tokens is not None]
+def _sum_tokens(tokens: Sequence[TokenTotals]) -> TokenTotals:
     totals = {
         key: sum(getattr(item, key) for item in tokens)
         for key in ("input", "output", "reasoning", "cache_read", "cache_write")
@@ -1710,15 +1820,20 @@ def _aggregate_tokens(repetitions: tuple[Repetition, ...]) -> JsonObject | None:
         cache_read=totals["cache_read"],
         cache_write=totals["cache_write"],
         source=next(iter(sources)) if len(sources) == 1 else "aggregate",
-    ).to_obj()
+    )
 
 
 def _variant_summary(repetitions: tuple[Repetition, ...]) -> JsonObject:
+    usage = [rep.session_tokens for rep in repetitions if rep.session_tokens is not None]
     return {
+        "instruction_tokens": _median(rep.instruction_tokens for rep in repetitions),
         "startup_tokens": _median(rep.startup_tokens for rep in repetitions),
-        "passes": sum(1 for rep in repetitions if rep.passed),
+        "first_request_tokens": _median(rep.first_request_tokens for rep in repetitions),
+        "passes": None
+        if any(rep.passed is None for rep in repetitions)
+        else sum(rep.passed is True for rep in repetitions),
         "startup_source": repetitions[0].startup_source if repetitions else None,
-        "session_tokens": _aggregate_tokens(repetitions),
+        "session_tokens": _sum_tokens(usage).to_obj() if usage and len(usage) == len(repetitions) else None,
         "rules_observed": [rep.rules_observed for rep in repetitions],
         "missing_rules": sorted({rule for rep in repetitions for rule in rep.missing_rules}),
         "skills_loaded": sorted({skill for rep in repetitions for skill in rep.skills_loaded}),
@@ -1737,13 +1852,18 @@ def evaluate_evidence(
     missing: list[str] = []
     flags: list[str] = []
     case_rows: dict[str, JsonObject] = {}
-    if evidence.status != "complete":
+    if evidence.status != "complete" or evidence.missing:
         missing.extend(evidence.missing or ("live evidence is incomplete",))
+    if evidence.repetitions != policy.live.repetitions:
+        missing.append("evidence repetition count differs from policy")
+    if evidence.environment.measurement_method != MEASUREMENT_METHOD:
+        missing.append("incompatible measurement method")
     selected = tuple(case_ids) if case_ids is not None else policy.live.required_cases
     startup_guidance_bad = False
     for case_id in selected:
         row: JsonObject = {}
         case_missing = False
+        guidance_bad = False
         if case_id not in evidence.cases:
             missing.append(f"{case_id}: missing from live evidence")
             case_rows[case_id] = {"status": "incomplete", "variants": {}, "missing": True}
@@ -1751,68 +1871,61 @@ def evaluate_evidence(
         variants: dict[str, JsonObject] = {}
         for variant in VARIANTS:
             reps = evidence.cases[case_id].get(variant, ())
-            if len(reps) < policy.live.repetitions or any(rep.status != "complete" for rep in reps):
-                missing.append(f"{case_id}.{variant}: fewer than {policy.live.repetitions} complete repetitions")
+            if any(_guidance_failed(rep, variant) for rep in reps):
+                guidance_bad = True
+                startup_guidance_bad = True
+                violations.append(
+                    {
+                        "code": "required_guidance_missing",
+                        "target": f"{AGENT}.{case_id}",
+                        "message": f"{variant} guidance was missing, duplicated, incomplete or unexpected",
+                    }
+                )
+            if len(reps) != policy.live.repetitions:
+                missing.append(f"{case_id}.{variant}: expected {policy.live.repetitions} repetitions")
                 case_missing = True
                 variants[variant] = {"status": "incomplete"}
                 continue
             variants[variant] = _variant_summary(reps)
-        row["variants"] = variants
-        if not case_missing:
-            ref_reps = evidence.cases[case_id]["reference"]
-            cand_reps = evidence.cases[case_id]["candidate"]
-            ref = variants["reference"]
-            cand = variants["candidate"]
-            ref_median = ref.get("startup_tokens")
-            cand_median = cand.get("startup_tokens")
-            ref_passes = ref.get("passes")
-            cand_passes = cand.get("passes")
-            if (
-                isinstance(ref_median, (int, float))
-                and isinstance(cand_median, (int, float))
-                and isinstance(ref_passes, int)
-                and isinstance(cand_passes, int)
-            ):
-                delta = cand_median - ref_median
-                threshold = max(
-                    ref_median * policy.live.startup_growth_percent / 100.0,
-                    policy.live.startup_growth_tokens,
-                )
-                if delta > threshold:
-                    flags.append(f"{case_id}:startup_tokens")
-                    violations.append(
-                        {
-                            "code": "startup_tokens_regressed",
-                            "target": f"{AGENT}.{case_id}",
-                            "message": f"median startup tokens rose {ref_median} -> {cand_median}",
-                        }
-                    )
-                if ref_passes >= policy.live.min_pass_repetitions and cand_passes < policy.live.min_pass_repetitions:
-                    flags.append(f"{case_id}:task_pass")
-                    violations.append(
-                        {
-                            "code": "task_pass_regressed",
-                            "target": f"{AGENT}.{case_id}",
-                            "message": f"task passes fell from {ref_passes} to {cand_passes}",
-                        }
-                    )
-            for variant, reps_for_variant in (("reference", ref_reps), ("candidate", cand_reps)):
-                if any(not rep.rules_available for rep in reps_for_variant):
-                    missing.append(f"{case_id}.{variant}: rule discovery telemetry unavailable")
+            for index, rep in enumerate(reps, start=1):
+                if not _measured(rep):
+                    missing.append(f"{case_id}.{variant}[{index}]: incomplete measurements or outcome")
                     case_missing = True
-                elif any(
-                    not rep.rules_observed or rep.global_guidelines_copies != 1 or rep.missing_rules
-                    for rep in reps_for_variant
-                ):
-                    startup_guidance_bad = True
-                    violations.append(
-                        {
-                            "code": "required_guidance_missing",
-                            "target": f"{AGENT}.{case_id}",
-                            "message": f"{variant} global guidance was missing, duplicated, or incomplete",
-                        }
-                    )
-        if case_missing:
+                    variants[variant]["status"] = "incomplete"
+        row["variants"] = variants
+        ref = variants["reference"]
+        cand = variants["candidate"]
+        ref_median = ref.get("startup_tokens")
+        cand_median = cand.get("startup_tokens")
+        ref_passes = ref.get("passes")
+        cand_passes = cand.get("passes")
+        if isinstance(ref_median, float) and isinstance(cand_median, float):
+            threshold = max(ref_median * policy.live.startup_growth_percent / 100.0, policy.live.startup_growth_tokens)
+            if cand_median - ref_median > threshold:
+                flags.append(f"{case_id}:startup_tokens")
+                violations.append(
+                    {
+                        "code": "startup_tokens_regressed",
+                        "target": f"{AGENT}.{case_id}",
+                        "message": f"median startup tokens rose {ref_median} -> {cand_median}",
+                    }
+                )
+        if (
+            isinstance(ref_passes, int)
+            and isinstance(cand_passes, int)
+            and ref_passes >= policy.live.min_pass_repetitions > cand_passes
+        ):
+            flags.append(f"{case_id}:task_pass")
+            violations.append(
+                {
+                    "code": "task_pass_regressed",
+                    "target": f"{AGENT}.{case_id}",
+                    "message": f"task passes fell from {ref_passes} to {cand_passes}",
+                }
+            )
+        if guidance_bad:
+            row["status"] = "fail"
+        elif case_missing:
             row["status"] = "incomplete"
         elif any(flag.startswith(f"{case_id}:") for flag in flags):
             row["status"] = "flagged"
@@ -1826,8 +1939,6 @@ def evaluate_evidence(
         status = "fail"
     elif flags and status == "pass":
         status = "flagged"
-    if flags and status == "incomplete":
-        status = "incomplete"
     return Evaluation(
         status=status,
         environment=evidence.environment,
@@ -1877,7 +1988,16 @@ def confirm(
             mode=mode,
             repetitions=initial_evidence.repetitions,
         )
-    if retry is None or retry_evidence is None:
+    if (
+        retry is None
+        or retry_evidence is None
+        or retry.environment != initial.environment
+        or retry.inputs != initial.inputs
+        or retry_evidence.environment != initial_evidence.environment
+        or retry_evidence.inputs != initial_evidence.inputs
+        or retry_evidence.repetitions != initial_evidence.repetitions
+        or not set(initial.flagged) <= retry.cases.keys()
+    ):
         return Decision(
             status="incomplete",
             completed_at=completed_at or initial_evidence.run.completed_at,
@@ -1887,7 +2007,7 @@ def confirm(
             confirmed_cases=(),
             cleared_cases=(),
             violations=initial.violations,
-            missing=("flagged cases were not retried",),
+            missing=("flagged cases lack a matching retry",),
             mode=mode,
             repetitions=initial_evidence.repetitions,
         )
@@ -1898,10 +2018,11 @@ def confirm(
         confirmed = tuple(sorted({*confirmed, *retry.flagged, *initial.flagged}))
     if retry.status in ("fail", "incomplete"):
         cleared = ()
-    if confirmed:
-        status = "fail"
-    elif retry_incomplete:
+    if retry_incomplete and retry.status != "fail":
         status = "incomplete"
+        confirmed = ()
+    elif confirmed:
+        status = "fail"
     else:
         status = "pass"
     violations = tuple(
@@ -1967,12 +2088,18 @@ def _matching_decision(
         obj = _read_json(path)
     except LiveError:
         return None
-    if obj.get("kind") != "live-decision" or obj.get("agent") != AGENT:
+    if (
+        obj.get("kind") != "live-decision"
+        or obj.get("agent") != AGENT
+        or obj.get("schema_version") != LIVE_SCHEMA_VERSION
+    ):
+        return None
+    if obj.get("status") == "pass" and (obj.get("missing") != [] or obj.get("confirmed_cases") != []):
         return None
     if obj.get("mode") != mode or obj.get("repetitions") != repetitions:
         return None
     environment = obj.get("environment")
-    if not isinstance(environment, dict):
+    if not isinstance(environment, dict) or environment.get("measurement_method") != MEASUREMENT_METHOD:
         return None
     if environment.get("model") != model or environment.get("opencode_version") != version:
         return None
@@ -2274,7 +2401,7 @@ def _usage_rows(paths: Iterable[Path]) -> list[UsageRow]:
                         total += 1
                         complete += repetition.status == "complete"
                         _add_tokens(usage, repetition.session_tokens)
-            cost = _cost_range(usage, evidence.environment.model)
+            cost = _cost_range(usage, evidence.environment.model) if complete == total and total else None
             rows.append(
                 UsageRow(
                     path=str(path),
@@ -2379,12 +2506,13 @@ def _verify_release(args: argparse.Namespace) -> int:
         if obj.get("kind") != "live-decision" or obj.get("agent") != AGENT:
             continue
         if (
-            obj.get("mode", "full") != "full"
-            or obj.get("repetitions", policy.live.repetitions) != policy.live.repetitions
+            obj.get("schema_version") != LIVE_SCHEMA_VERSION
+            or obj.get("mode") != "full"
+            or obj.get("repetitions") != policy.live.repetitions
         ):
             continue
         env = obj.get("environment")
-        if not isinstance(env, dict):
+        if not isinstance(env, dict) or env.get("measurement_method") != MEASUREMENT_METHOD:
             continue
         if not isinstance(env.get("opencode_version"), str) or not str(env.get("opencode_version")).strip():
             continue
@@ -2402,7 +2530,10 @@ def _verify_release(args: argparse.Namespace) -> int:
             continue
         if completed > now + timedelta(days=1) or now - completed > timedelta(days=policy.live.release_max_age_days):
             continue
-        matching.append((completed, str(obj.get("status")), path))
+        status = str(obj.get("status"))
+        if status == "pass" and (obj.get("missing") != [] or obj.get("confirmed_cases") != []):
+            status = "incomplete"
+        matching.append((completed, status, path))
     if matching:
         _, status, path = max(matching, key=lambda item: (item[0], str(item[2])))
         if status == "pass":

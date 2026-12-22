@@ -199,13 +199,27 @@ Live OpenCode measurements use ten repeatable cases in [`benchmarks/cases/`](ben
 SHA. Each repetition creates fresh homes, synthetic Git projects, and private OpenCode servers
 for three variants under the same current model: **control** (no configuration), **reference**
 (the pinned revision), and **candidate** (the current tree). This separates model drift from
-configuration regressions. It records the actual OpenCode version, startup token buckets, later
-session tokens, discovered skills, global guideline presence, tool calls, file diffs, and task
-outcomes. It runs three repetitions per case and retries initially flagged cases once as a fresh
+configuration regressions. It records the OpenCode version, discovered and completed skills,
+guidance checks and task outcomes. It runs three repetitions per case and retries initially flagged cases once as a fresh
 batch. Missing credentials, telemetry, or timeouts are incomplete evidence, never zeroes or
 passes. OpenCode upgrades do not require a policy edit: all variants use the installed version
 and the version is retained in evidence and history. Thresholds are five percent and 100 startup
 tokens, plus a drop from at least two passing repetitions to fewer than two.
+
+The `opencode-raw-slots-v1` method reports four overlapping readings. Never sum them:
+
+- `instruction_tokens`: estimated global and project instructions in the system prompt.
+- `startup_tokens`: estimated system prompt including those instructions, plus the combined tool catalog once.
+  Messages, including subsequent skill loads, are excluded.
+- `first_request_tokens`: provider input for the first step, including the task and cache reads and writes.
+- `session_tokens`: totals across all steps, including the first, with output and reasoning separate.
+
+The runner reconciles ordered CLI events with the context API and checks the reconstructed initial instructions
+against the isolated installation. This supports the current static distribution. It cannot certify the timing
+of dynamically loaded guidance. A completed skill call alone provides no credit for a mandatory rule.
+Compaction, missing steps and mismatched snapshots block a pass. Known usage still counts toward launch budgets.
+Older bucket estimates remain readable for usage reporting. Only the current method qualifies for reuse or release.
+The 5% threshold now applies to the whole startup estimate, including the built-in prompt and tool definitions.
 
 Live baseline setup:
 
