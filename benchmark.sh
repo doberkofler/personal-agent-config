@@ -12,29 +12,84 @@ if [ ! -x "$python" ]; then
     exit 1
 fi
 
+usage() {
+    cat <<'USAGE'
+Usage:
+  ./benchmark.sh [case-id]   Run one case (3 sessions), or a quick 1-repetition suite by default.
+  ./benchmark.sh --full      Run the full 3-repetition release-qualifying suite.
+  ./benchmark.sh --usage     Report tokens and estimated cost from existing evidence.
+  ./benchmark.sh --help      Show this help.
+
+Environment:
+  OPENCODE_MODEL                       Default: deepseek/deepseek-flash
+  OPENCODE_BENCHMARK_BUDGET_USD        Per-run conservative budget (defaults: quick 0.25, full 1.00)
+  OPENCODE_BENCHMARK_DAILY_BUDGET_USD  UTC daily budget (default: 2.00)
+USAGE
+}
+
 opencode="$(command -v opencode || true)"
 if [ -z "$opencode" ]; then
     echo "opencode is not on PATH." >&2
     exit 1
 fi
 model="${OPENCODE_MODEL:-deepseek/deepseek-flash}"
+ledger=".baseline/usage-ledger.json"
+daily_budget="${OPENCODE_BENCHMARK_DAILY_BUDGET_USD:-2.00}"
 
-if [ "$#" -eq 0 ]; then
-    exec "$python" -m scripts.benchmark_sessions suite \
-        --root . \
-        --policy benchmarks/policy.json \
-        --output-dir .baseline/live \
-        --opencode "$opencode" \
-        --model "$model" \
-        --revision "$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
-        --trigger "local"
-fi
+case "${1:-}" in
+    -h|--help)
+        usage
+        exit 0
+        ;;
+    --usage)
+        exec "$python" -m scripts.benchmark_sessions usage
+        ;;
+    --full)
+        if [ "$#" -ne 1 ]; then
+            usage >&2
+            exit 2
+        fi
+        budget="${OPENCODE_BENCHMARK_BUDGET_USD:-1.00}"
+        exec "$python" -m scripts.benchmark_sessions suite \
+            --root . \
+            --policy benchmarks/policy.json \
+            --output-dir .baseline/live \
+            --opencode "$opencode" \
+            --model "$model" \
+            --revision "$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
+            --trigger local \
+            --reuse \
+            --budget-usd "$budget" \
+            --daily-budget-usd "$daily_budget" \
+            --ledger "$ledger"
+        ;;
+    "")
+        budget="${OPENCODE_BENCHMARK_BUDGET_USD:-0.25}"
+        exec "$python" -m scripts.benchmark_sessions suite \
+            --root . \
+            --policy benchmarks/policy.json \
+            --output-dir .baseline/quick \
+            --opencode "$opencode" \
+            --model "$model" \
+            --revision "$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
+            --trigger local \
+            --quick \
+            --reuse \
+            --budget-usd "$budget" \
+            --daily-budget-usd "$daily_budget" \
+            --ledger "$ledger"
+        ;;
+    --*)
+        usage >&2
+        exit 2
+        ;;
+esac
 
 if [ "$#" -ne 1 ]; then
-    echo "Usage: ./benchmark.sh [case-id]" >&2
+    usage >&2
     exit 2
 fi
-
+budget="${OPENCODE_BENCHMARK_BUDGET_USD:-0.25}"
 exec "$python" -m scripts.benchmark_sessions run \
     --root . \
     --policy benchmarks/policy.json \
@@ -44,4 +99,7 @@ exec "$python" -m scripts.benchmark_sessions run \
     --repetitions 1 \
     --case "$1" \
     --revision "$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
-    --trigger "local"
+    --trigger local \
+    --budget-usd "$budget" \
+    --daily-budget-usd "$daily_budget" \
+    --ledger "$ledger"

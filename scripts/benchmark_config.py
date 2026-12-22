@@ -23,6 +23,12 @@ from typing import NoReturn
 
 SCHEMA_VERSION = 1
 AGENT = "opencode"
+AGENT_STATUS = {
+    "opencode": "measured",
+    "claude-code": "deferred",
+    "codex": "deferred",
+    "pi": "deferred",
+}
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REFERENCE = ROOT / "benchmarks" / "reference.json"
 DEFAULT_POLICY = ROOT / "benchmarks" / "policy.json"
@@ -45,10 +51,10 @@ DEFAULT_LIVE = {
     "missing_run_days": 8,
 }
 DEFAULT_VENDOR_LIMITS = {
-    "verified_version": "2.6.6",
+    "verified_version": "2.6.7",
     "max_global_rules_bytes": None,
     "recorded_violation_bytes": None,
-    "scope": "No global AGENTS.md truncation limit is documented for OpenCode V2.6.6; size alone is not truncation.",
+    "scope": "No global AGENTS.md truncation limit is documented for OpenCode V2.6.7; size alone is not truncation.",
 }
 _LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 _HEX = set("0123456789abcdef")
@@ -1110,14 +1116,27 @@ def _delta_lines(deltas: object) -> list[str]:
     return [*lines, ""]
 
 
+def _case_lines(value: object) -> list[str]:
+    if not isinstance(value, dict):
+        return []
+    cases = value.get("cases")
+    if not isinstance(cases, list):
+        return []
+    names = ", ".join(str(case) for case in cases)
+    return [f"- Live cases ({len(cases)}): {names or 'none'}"]
+
+
 def _report_markdown(report: JsonObject) -> str:
     status = str(report.get("status", "failed")).upper()
     lines = [
         f"# OpenCode baseline report — {status}",
         "",
+        "- Agent: OpenCode",
+        "- Deferred agents: Claude Code, Codex, Pi",
         f"- Commit: `{report.get('commit') or 'unknown'}`",
         f"- Comparison revision: `{report.get('comparison_revision') or 'not requested'}`",
         f"- Workflow run: {report.get('run_url') or 'local'}",
+        *_case_lines(report.get("live_cases")),
         "",
         *_delta_lines(report.get("deltas")),
         "## Policy violations",
@@ -1171,13 +1190,16 @@ def check(
     reference_file = reference_path or root / "benchmarks" / "reference.json"
     policy_file = policy_path or root / "benchmarks" / "policy.json"
     approvals = approvals_dir or root / "benchmarks" / "approvals"
+    live_cases = list(_case_ids(root, root / "benchmarks" / "cases"))
     report: JsonObject = {
         "schema_version": SCHEMA_VERSION,
         "agent": AGENT,
+        "agents": AGENT_STATUS,
         "status": "failed",
         "commit": commit or _source_revision(root),
         "comparison_revision": None,
         "run_url": run_url,
+        "live_cases": {"count": len(live_cases), "cases": live_cases},
         "deltas": {},
         "violations": [],
         "missing_evidence": [

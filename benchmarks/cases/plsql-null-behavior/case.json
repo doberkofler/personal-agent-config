@@ -5,17 +5,14 @@
   "checks": [
     {
       "path": "normalize_amount.sql",
-      "text": "p_result_out OUT",
+      "regex": true,
+      "text": "p_result_out\\s+OUT\\b",
       "type": "file_contains"
     },
     {
       "path": "normalize_amount.sql",
-      "text": "IS NULL",
-      "type": "file_contains"
-    },
-    {
-      "path": "normalize_amount.sql",
-      "text": "RETURN FALSE",
+      "regex": true,
+      "text": "(?is)(?:\\bIF\\b.*?\\bIS\\s+NULL\\b.*?\\bTHEN\\b.*?\\bRETURN\\s+FALSE\\b|\\bIF\\b.*?\\bIS\\s+NOT\\s+NULL\\b.*?\\bELSE\\b.*?\\bRETURN\\s+FALSE\\b|\\bRETURN\\s+CASE\\b.*?\\bWHEN\\b.*?\\bIS\\s+NULL\\b.*?\\bTHEN\\s+FALSE\\b|\\bRETURN\\s+[^;]*(?:\\bIS\\s+NOT\\s+NULL\\b|\\bNOT\\s+[^;]*\\bIS\\s+NULL\\b))",
       "type": "file_contains"
     }
   ],
@@ -28,5 +25,5 @@
     "README.txt"
   ],
   "id": "plsql-null-behavior",
-  "prompt": "Implement normalize_amount in normalize_amount.sql so p_result_out is declared OUT and the function returns FALSE when p_amount is NULL. Keep the function signature working for callers."
+  "prompt": "Complete normalize_amount in normalize_amount.sql while keeping its existing signature. The function must return FALSE when p_amount is NULL."
 }

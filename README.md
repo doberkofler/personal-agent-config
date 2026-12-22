@@ -172,7 +172,7 @@ disposable home, compares it with an independent expected layout, checks require
 references, repeats the install, verifies user-owned rules survive, and enforces
 `benchmarks/policy.json` budgets against `benchmarks/reference.json`. The current fixed budget
 is 57,538 bytes for global rules and 2,574 bytes for skill metadata. On-demand commands and
-skill resources are reported separately. OpenCode V2.6.6 documents no global `AGENTS.md`
+skill resources are reported separately. OpenCode V2.6.7 documents no global `AGENTS.md`
 truncation limit, so file size alone is not treated as truncation.
 
 Git hooks pass the staged or outgoing snapshot and its comparison revision to verification.
@@ -199,12 +199,13 @@ Live OpenCode measurements use ten repeatable cases in [`benchmarks/cases/`](ben
 SHA. Each repetition creates fresh homes, synthetic Git projects, and private OpenCode servers
 for three variants under the same current model: **control** (no configuration), **reference**
 (the pinned revision), and **candidate** (the current tree). This separates model drift from
-configuration regressions. It records startup token buckets, later session tokens, discovered
-skills, global guideline presence, tool calls, file diffs, and task outcomes. It runs three
-repetitions per case and retries initially flagged cases once as a fresh batch. Missing
-credentials, telemetry, timeouts, or version mismatches are incomplete evidence, never zeroes
-or passes. Thresholds are five percent and 100 startup tokens, plus a drop from at least two
-passing repetitions to fewer than two.
+configuration regressions. It records the actual OpenCode version, startup token buckets, later
+session tokens, discovered skills, global guideline presence, tool calls, file diffs, and task
+outcomes. It runs three repetitions per case and retries initially flagged cases once as a fresh
+batch. Missing credentials, telemetry, or timeouts are incomplete evidence, never zeroes or
+passes. OpenCode upgrades do not require a policy edit: all variants use the installed version
+and the version is retained in evidence and history. Thresholds are five percent and 100 startup
+tokens, plus a drop from at least two passing repetitions to fewer than two.
 
 Live baseline setup:
 
@@ -219,20 +220,38 @@ Live baseline setup:
 Run live OpenCode benchmarks locally with provider credentials configured:
 
 ```bash
-./benchmark.sh
+./benchmark.sh --usage        # free token and estimated-cost report
 ./benchmark.sh typescript-input
+./benchmark.sh               # quick 1-repetition comparison
+./benchmark.sh --full        # release-qualifying 3-repetition comparison
 ```
 
-`./benchmark.sh` runs the full three-way suite and requires a clean candidate comparison.
-Passing a case ID runs that case once without evaluation and writes `.baseline/live/evidence.json`
-for inspection.
+The default suite is `quick`: one repetition of control, reference, and candidate per case
+(30 sessions). `--full` runs the three-repetition suite. Passing a case ID runs one repetition
+of that case (three sessions) without evaluation and writes `.baseline/live/evidence.json`.
+Only a fresh passing `--full` decision with mode `full` and the policy repetition count can
+qualify for release verification; quick results are never promoted.
+
+Progress shows per-session and cumulative tokens plus a conservative peak-price estimate.
+`./benchmark.sh --usage` reports retained evidence totals in uncached input, cached input,
+output, reasoning, total tokens, and estimated off-peak/peak USD. Estimates use DeepSeek Flash
+list prices and treat reasoning as output, so they are conservative. Actual provider billing
+can differ.
+
+A suite reuses a fresh passing matching decision when inputs, model, and OpenCode version are
+unchanged; remove `.baseline/quick/decision.json` or `.baseline/live/decision.json` to force a
+rerun. Before launching each session, the runner checks `OPENCODE_BENCHMARK_BUDGET_USD`
+(defaults: quick and single case 0.25, full 1.00) and
+`OPENCODE_BENCHMARK_DAILY_BUDGET_USD` (default 2.00), using conservative peak cost and a UTC
+daily ledger at `.baseline/usage-ledger.json`. In-flight requests can exceed the check, so these
+are launch safeguards rather than provider-enforced billing caps.
 
 The live workflow runs weekly and on distribution changes to `main`. The
 [Baseline Monitor](.github/workflows/baseline-monitor.yml) runs daily, keeps trends, opens or
 updates one issue per active regression, and closes recovered issues after eight days without
 a fresh live run. Release builds require current passing live evidence for the same
-distribution, installer, cases, scorer, policy, reference revision, and OpenCode version
-within eight days. If evidence is missing or stale, the protected release gate runs the live
+distribution, installer, cases, scorer, policy, and reference revision within eight days;
+the measured OpenCode version is retained in history. If evidence is missing or stale, the protected release gate runs the live
 suite for the tag and blocks publication until it passes. See
 [`baseline-ci-plan.md`](baseline-ci-plan.md) for the design and deferred agent scope.
 

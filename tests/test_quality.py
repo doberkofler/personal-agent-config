@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts import run_tests, verify
+from tests.harness import REPO_ROOT
 
 
 class QualityTests(unittest.TestCase):
@@ -116,6 +118,67 @@ class QualityTests(unittest.TestCase):
         self.assertIn("Global rules", rendered)
         self.assertIn("85.86% coverage", rendered)
         self.assertIn("TOTAL 100 10 85.86%", rendered)
+
+    def test_git_hooks_stop_staged_and_outgoing_regressions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            repo = base / "repo"
+            repo.mkdir()
+            shutil.copytree(REPO_ROOT / ".githooks", repo / ".githooks")
+            (repo / "file.txt").write_text("baseline\n", encoding="utf-8")
+            fake_python = repo / ".venv-quality" / "bin" / "python"
+            fake_python.parent.mkdir(parents=True)
+            fake_python.write_text("#!/bin/sh\necho 'fake verification failure' >&2\nexit 9\n", encoding="utf-8")
+            fake_python.chmod(0o755)
+            git_bin = shutil.which("git") or "git"
+
+            def git(*args: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(  # noqa: S603 - Fixed Git test operations in a disposable repository.
+                    [git_bin, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+                    cwd=repo,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+
+            self.assertEqual(0, git("init", "-q", "-b", "main").returncode)
+            self.assertEqual(0, git("add", "file.txt", ".githooks").returncode)
+            self.assertEqual(0, git("commit", "-q", "-m", "initial").returncode)
+            tree = git("write-tree")
+            self.assertEqual(0, tree.returncode)
+            staged = subprocess.run(  # noqa: S603 - Execute the repository hook in a disposable repository.
+                ["sh", ".githooks/verify-snapshot", "staged", tree.stdout.strip()],  # noqa: S607 - Use system sh.
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(0, staged.returncode)
+            self.assertIn("fake verification failure", staged.stderr)
+
+            remote = base / "remote.git"
+            self.assertEqual(
+                0,
+                subprocess.run(  # noqa: S603 - Initialize a disposable local remote.
+                    [git_bin, "init", "-q", "--bare", str(remote)], capture_output=True, check=False
+                ).returncode,
+            )
+            self.assertEqual(0, git("remote", "add", "origin", str(remote)).returncode)
+            pushed = subprocess.run(  # noqa: S603 - Exercise the pre-push hook in a disposable repository.
+                [git_bin, "-c", "core.hooksPath=.githooks", "push", "origin", "main:regression"],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(0, pushed.returncode)
+            self.assertIn("Verifying refs/heads/regression", pushed.stderr)
+            absent = subprocess.run(  # noqa: S603 - Query the disposable local remote.
+                [git_bin, "--git-dir", str(remote), "show-ref", "--verify", "refs/heads/regression"],
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(0, absent.returncode)
 
     def test_empty_skipped_and_failed_suites_block_verification(self) -> None:
         def skipped() -> None:

@@ -14,6 +14,7 @@ import textwrap
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import cast, override
 from unittest.mock import patch
@@ -126,7 +127,7 @@ def handler_class():
 
 args = sys.argv[1:]
 if args == ["--version"]:
-    print("opencode v2.6.6")
+    print("opencode v" + os.environ.get("OPENCODE_FAKE_VERSION", "2.6.7"))
     sys.exit(0)
 if args and args[0] == "serve":
     host = "127.0.0.1"
@@ -287,7 +288,7 @@ def _evidence(  # noqa: PLR0913 - test fixture exposes each evidence dimension.
     missing_rules: tuple[str, ...] = (),
     copies: int = 1,
     cases: tuple[str, ...] = ("probe",),
-    version: str = "2.6.6",
+    version: str = "2.6.7",
     model: str = "test/model",
     status: str = "complete",
     missing: tuple[str, ...] = (),
@@ -387,7 +388,7 @@ class FakeOpencodeTests(unittest.TestCase):
             benchmark_sessions.load_cases(self.root / "missing")
 
     def test_run_evidence_observes_startup_tokens_and_rule_discovery(self) -> None:
-        with self._env(), redirect_stdout(io.StringIO()):
+        with self._env(OPENCODE_FAKE_VERSION="2.8.0"), redirect_stdout(io.StringIO()):
             evidence = benchmark_sessions.run_evidence(
                 REPO_ROOT,
                 self.policy,
@@ -399,6 +400,7 @@ class FakeOpencodeTests(unittest.TestCase):
             )
         self.assertEqual("complete", evidence.status)
         self.assertEqual((), evidence.missing)
+        self.assertEqual("2.8.0", evidence.environment.opencode_version)
         variants = evidence.cases["probe"]
         candidate = variants["candidate"][0]
         reference = variants["reference"][0]
@@ -416,6 +418,28 @@ class FakeOpencodeTests(unittest.TestCase):
         rendered = json.dumps(evidence.to_obj())
         self.assertNotIn("prompt", rendered)
         self.assertNotIn("done", rendered)
+
+    def test_run_evidence_stops_launching_sessions_after_budget(self) -> None:
+        ledger = self.root / "usage-ledger.json"
+        with self._env(), redirect_stdout(io.StringIO()):
+            evidence = benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                self.policy,
+                executable=str(self.executable),
+                model="test/model",
+                run=_run_metadata(),
+                repetitions=1,
+                cases_dir=self.cases,
+                budget_usd=1e-12,
+                ledger_path=ledger,
+            )
+        self.assertEqual("incomplete", evidence.status)
+        self.assertTrue(any("budget" in marker for marker in evidence.missing))
+        variants = evidence.cases["probe"]
+        self.assertEqual(1, sum(rep.status == "complete" for reps in variants.values() for rep in reps))
+        stored = json.loads(ledger.read_text(encoding="utf-8"))
+        self.assertEqual(1, stored["schema_version"])
+        self.assertTrue(stored["days"])
 
     def test_run_evidence_marks_failures_and_missing_telemetry_incomplete(self) -> None:
         with self._env(OPENCODE_FAKE_RUN_FAIL="1"):
@@ -523,9 +547,9 @@ class EvaluationTests(unittest.TestCase):
         self.assertIn("required_guidance_missing", {item["code"] for item in missing_guidance.violations})
         duplicate = benchmark_sessions.evaluate_evidence(_evidence(copies=2), self.policy)
         self.assertEqual("fail", duplicate.status)
-        version = benchmark_sessions.evaluate_evidence(_evidence(version="2.7.0"), self.policy)
-        self.assertEqual("incomplete", version.status)
-        self.assertTrue(any("version mismatch" in marker for marker in version.missing))
+        upgraded = benchmark_sessions.evaluate_evidence(_evidence(version="2.7.0"), self.policy)
+        self.assertEqual("pass", upgraded.status)
+        self.assertEqual("2.7.0", upgraded.environment.opencode_version)
         incomplete = benchmark_sessions.evaluate_evidence(
             _evidence(status="incomplete", missing=("boom",)), self.policy
         )
@@ -593,11 +617,83 @@ class EvaluationTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
                 benchmark_sessions.parse_evidence(changed)
         changed = copy.deepcopy(valid)
+        _map = _mapping(changed["run"])
+        _map["completed_at"] = "2026-12-19T10:05:00+00:00"
+        with self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_sessions.parse_evidence(changed)
+        changed = copy.deepcopy(valid)
         _map = _mapping(changed["cases"])
         case = _mapping(_map["probe"])
         case["control"] = [{"status": "incomplete"}]
         with self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
             benchmark_sessions.parse_evidence(changed)
+
+    def test_sql_scoring_tolerates_alignment_whitespace(self) -> None:
+        policy = benchmark_config.load_policy(REPO_ROOT / "benchmarks" / "policy.json")
+        case = next(
+            item
+            for item in benchmark_sessions.load_cases(REPO_ROOT / "benchmarks" / "cases", policy)
+            if item.case_id == "plsql-null-behavior"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            target = project / "normalize_amount.sql"
+            target.write_text(
+                "FUNCTION normalize_amount\n"
+                "    ( p_amount      IN NUMBER\n"
+                "    , p_result_out  OUT NUMBER )\n"
+                "    RETURN BOOLEAN\n"
+                "IS\n"
+                "BEGIN\n"
+                "\tIF p_amount IS NULL THEN\n"
+                "\t\tp_result_out := NULL;\n"
+                "\t\tRETURN FALSE;\n"
+                "\tEND IF;\n"
+                "\tp_result_out := p_amount;\n"
+                "\tRETURN TRUE;\n"
+                "END normalize_amount;\n/\n",
+                encoding="utf-8",
+            )
+            before = benchmark_sessions._project_snapshot(project)  # noqa: SLF001 - validate scorer behavior.
+            passed, failed, _ = benchmark_sessions._score_case(case, project, before, before, ())  # noqa: SLF001 - validate scorer behavior.
+            self.assertTrue(passed)
+            self.assertEqual((), failed)
+            target.write_text(
+                "FUNCTION normalize_amount\n"
+                "    ( p_amount      IN NUMBER\n"
+                "    , p_result_out  OUT NUMBER )\n"
+                "    RETURN BOOLEAN\n"
+                "IS\n"
+                "BEGIN\n"
+                "\tp_result_out := NVL(p_amount, 0);\n"
+                "\tRETURN p_amount IS NOT NULL;\n"
+                "END normalize_amount;\n/\n",
+                encoding="utf-8",
+            )
+            after = benchmark_sessions._project_snapshot(project)  # noqa: SLF001 - validate scorer behavior.
+            passed, failed, _ = benchmark_sessions._score_case(case, project, before, after, ())  # noqa: SLF001 - validate scorer behavior.
+            self.assertTrue(passed)
+            self.assertEqual((), failed)
+            target.write_text(
+                "FUNCTION normalize_amount\n"
+                "    ( p_amount      IN NUMBER\n"
+                "    , p_result_out  OUT NUMBER )\n"
+                "    RETURN BOOLEAN\n"
+                "IS\n"
+                "BEGIN\n"
+                "\tRETURN CASE WHEN p_amount IS NULL THEN FALSE ELSE TRUE END;\n"
+                "END normalize_amount;\n/\n",
+                encoding="utf-8",
+            )
+            after = benchmark_sessions._project_snapshot(project)  # noqa: SLF001 - validate scorer behavior.
+            passed, failed, _ = benchmark_sessions._score_case(case, project, before, after, ())  # noqa: SLF001 - validate scorer behavior.
+            self.assertTrue(passed)
+            self.assertEqual((), failed)
+            target.write_text("FUNCTION normalize_amount RETURN NULL;\n", encoding="utf-8")
+            after = benchmark_sessions._project_snapshot(project)  # noqa: SLF001 - validate scorer behavior.
+            passed, failed, _ = benchmark_sessions._score_case(case, project, before, after, ())  # noqa: SLF001 - validate scorer behavior.
+            self.assertFalse(passed)
+            self.assertTrue(any("p_result_out" in item for item in failed))
 
     def test_local_auth_is_scoped_to_selected_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -666,6 +762,59 @@ class EvaluationTests(unittest.TestCase):
                         str(REPO_ROOT / "benchmarks" / "policy.json"),
                         "--history-dir",
                         str(history),
+                        "--model",
+                        benchmark_sessions.DEFAULT_MODEL,
+                        "--now",
+                        "2026-12-22T10:00:00+00:00",
+                    ]
+                ),
+            )
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                10,
+                benchmark_sessions.main(
+                    [
+                        "verify-release",
+                        "--root",
+                        str(REPO_ROOT),
+                        "--policy",
+                        str(REPO_ROOT / "benchmarks" / "policy.json"),
+                        "--history-dir",
+                        str(history),
+                        "--model",
+                        "other/model",
+                        "--now",
+                        "2026-12-22T10:00:00+00:00",
+                    ]
+                ),
+            )
+        quick_history = tmp / "quick-history"
+        quick = Decision(
+            status="pass",
+            completed_at="2026-12-20T10:00:00+00:00",
+            environment=environment,
+            inputs=inputs,
+            flagged_cases=(),
+            confirmed_cases=(),
+            cleared_cases=(),
+            violations=(),
+            missing=(),
+            mode="quick",
+            repetitions=1,
+        ).to_obj()
+        _write_json(quick_history / "quick.json", quick)
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                10,
+                benchmark_sessions.main(
+                    [
+                        "verify-release",
+                        "--root",
+                        str(REPO_ROOT),
+                        "--policy",
+                        str(REPO_ROOT / "benchmarks" / "policy.json"),
+                        "--history-dir",
+                        str(quick_history),
                         "--now",
                         "2026-12-22T10:00:00+00:00",
                     ]
@@ -770,6 +919,8 @@ class LiveCommandTests(unittest.TestCase):
         evidence = benchmark_sessions.load_evidence(evidence_path)
         self.assertEqual("complete", evidence.status)
         self.assertEqual({"control", "reference", "candidate"}, set(evidence.cases["probe"]))
+        run = benchmark_sessions.parse_evidence(evidence.to_obj()).run
+        self.assertGreater(datetime.fromisoformat(run.completed_at), datetime.fromisoformat(run.started_at))
         with redirect_stdout(io.StringIO()):
             self.assertEqual(
                 0,
@@ -807,6 +958,104 @@ class LiveCommandTests(unittest.TestCase):
             )
         with self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
             benchmark_sessions.load_evidence(self.root / "missing.json")
+
+    def test_suite_clears_stale_artifacts_when_no_retry_is_needed(self) -> None:
+        output_dir = self.root / "suite"
+        output_dir.mkdir()
+        for name in ("retry-evidence.json", "retry-evaluation.json", "decision.json"):
+            (output_dir / name).write_text('{"stale": true}\n', encoding="utf-8")
+        initial = _evidence()
+        with (
+            patch.object(benchmark_sessions, "run_evidence", return_value=initial),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(
+                0,
+                benchmark_sessions.main(
+                    [
+                        "suite",
+                        "--root",
+                        str(REPO_ROOT),
+                        "--policy",
+                        str(self.policy_path),
+                        "--cases-dir",
+                        str(self.cases),
+                        "--opencode",
+                        str(self.executable),
+                        "--model",
+                        benchmark_sessions.DEFAULT_MODEL,
+                        "--output-dir",
+                        str(output_dir),
+                    ]
+                ),
+            )
+        self.assertFalse((output_dir / "retry-evidence.json").exists())
+        self.assertFalse((output_dir / "retry-evaluation.json").exists())
+        decision = json.loads((output_dir / "decision.json").read_text(encoding="utf-8"))
+        self.assertEqual("pass", decision["status"])
+
+    def test_usage_command_reports_tokens_and_estimated_cost(self) -> None:
+        evidence = _evidence()
+        evidence_path = self.root / "usage-evidence.json"
+        _write_json(evidence_path, evidence.to_obj())
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(
+                0,
+                benchmark_sessions.main(["usage", "--path", str(evidence_path), "--json"]),
+            )
+        payload = json.loads(output.getvalue())
+        self.assertEqual(1, len(payload["rows"]))
+        self.assertEqual("3/3", payload["rows"][0]["sessions"])
+        self.assertGreater(payload["total"]["tokens"], 0)
+        self.assertGreater(payload["total"]["cost_peak_usd"], payload["total"]["cost_off_peak_usd"])
+        rendered = io.StringIO()
+        with redirect_stdout(rendered):
+            self.assertEqual(0, benchmark_sessions.main(["usage", "--path", str(evidence_path)]))
+        self.assertIn("TOTAL", rendered.getvalue())
+        empty = io.StringIO()
+        with redirect_stdout(empty):
+            self.assertEqual(0, benchmark_sessions.main(["usage", "--path", str(self.root / "absent")]))
+        self.assertIn("no live OpenCode evidence found", empty.getvalue())
+
+    def test_quick_suite_and_reuse_matching_decision(self) -> None:
+        output_dir = self.root / "quick"
+        initial = _evidence(version="2.6.7")
+        fixed_inputs = dict(initial.inputs)
+        with (
+            patch.object(benchmark_sessions, "current_inputs", return_value=fixed_inputs),
+            patch.object(benchmark_sessions, "run_evidence", return_value=initial) as run,
+            redirect_stdout(io.StringIO()),
+        ):
+            args = [
+                "suite",
+                "--root",
+                str(REPO_ROOT),
+                "--policy",
+                str(self.policy_path),
+                "--cases-dir",
+                str(self.cases),
+                "--opencode",
+                str(self.executable),
+                "--model",
+                "test/model",
+                "--output-dir",
+                str(output_dir),
+                "--quick",
+                "--reuse",
+            ]
+            self.assertEqual(0, benchmark_sessions.main(args))
+        self.assertEqual(1, run.call_count)
+        decision = json.loads((output_dir / "decision.json").read_text(encoding="utf-8"))
+        self.assertEqual("quick", decision["mode"])
+        self.assertEqual(1, decision["repetitions"])
+        with (
+            patch.object(benchmark_sessions, "current_inputs", return_value=fixed_inputs),
+            patch.object(benchmark_sessions, "run_evidence", side_effect=AssertionError("must reuse")),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(0, benchmark_sessions.main(args))
+        self.assertIn("reusing current live decision", output.getvalue())
 
     def test_suite_retries_flagged_case_and_confirms_regression(self) -> None:
         output_dir = self.root / "suite"

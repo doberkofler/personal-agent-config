@@ -50,7 +50,7 @@ def _decision(status: str = "fail") -> dict[str, object]:
         "confirmed_cases": ["probe"] if status == "fail" else [],
         "violations": [{"code": "task_pass_regressed", "target": "opencode.probe", "message": "passes dropped"}],
         "inputs": {},
-        "environment": {},
+        "environment": {"model": "deepseek/deepseek-flash"},
     }
 
 
@@ -152,7 +152,11 @@ class HistoryTests(unittest.TestCase):
             "cases": {
                 "probe": {
                     "status": "flagged",
-                    "variants": {"candidate": {"startup_tokens": 150, "passes": 1}},
+                    "variants": {
+                        "control": {"startup_tokens": 100, "passes": 3},
+                        "reference": {"startup_tokens": 120, "passes": 2},
+                        "candidate": {"startup_tokens": 150, "passes": 1},
+                    },
                 }
             },
         }
@@ -177,8 +181,11 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("| global_rules bytes | 100 | 120 | 120 |", rendered)
         self.assertIn("| skill_metadata bytes | 20 | 30 | 30 |", rendered)
         self.assertIn("| live decision | 1234567890ab | pass | fail |", rendered)
-        self.assertIn("| probe | flagged | 150 | 1 |", rendered)
+        self.assertIn("| probe | flagged | 100 | 120 | 150 | 3 | 2 | 1 |", rendered)
         self.assertIn("1234567890ab", rendered)
+        self.assertIn("## Recent live decisions", rendered)
+        self.assertIn("deepseek/deepseek-flash", rendered)
+        self.assertIn("| fail |", rendered)
         empty = benchmark_history.trends(self.root / "missing")
         self.assertIn("n/a", empty)
         broken_reference = self.root / "broken.json"
@@ -186,6 +193,20 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("n/a", benchmark_history.trends(self.root / "missing", reference_path=broken_reference))
         _write(broken_reference, {"categories": {"global_rules": {"bytes": True}}})
         self.assertIn("n/a", benchmark_history.trends(self.root / "missing", reference_path=broken_reference))
+
+    def test_model_upgrade_preserves_prior_history(self) -> None:
+        old = _decision("pass")
+        old["environment"] = {"model": "deepseek/deepseek-flash"}
+        first = self._record(old, kind="live", label="model-old", run_id="20", recorded_at="2026-12-20T10:00:00+00:00")
+        new = _decision("pass")
+        new["environment"] = {"model": "deepseek/deepseek-next"}
+        second = self._record(new, kind="live", label="model-new", run_id="21", recorded_at="2026-12-21T10:00:00+00:00")
+        self.assertNotEqual(first, second)
+        self.assertTrue(first.is_file())
+        self.assertTrue(second.is_file())
+        rendered = benchmark_history.trends(self.history)
+        self.assertIn("deepseek/deepseek-flash", rendered)
+        self.assertIn("deepseek/deepseek-next", rendered)
 
     def test_missing_live_detects_absent_and_stale_records(self) -> None:
         now = datetime(2026, 12, 22, tzinfo=UTC)
@@ -216,6 +237,16 @@ class HistoryTests(unittest.TestCase):
             max_gap_days=8,
         )
         self.assertIn("[baseline] OpenCode live baseline is stale", {issue["title"] for issue in stale_issues})
+        self._record(_offline("passed"), label="offline-fixed", run_id="12", recorded_at="2026-12-21T09:00:00+00:00")
+        self._record(
+            _decision("pass"), kind="live", label="decision-fixed", run_id="13", recorded_at="2026-12-21T10:00:00+00:00"
+        )
+        recovered = benchmark_history.active_issues(
+            self.history,
+            now=datetime(2026, 12, 22, tzinfo=UTC),
+            max_gap_days=8,
+        )
+        self.assertEqual([], recovered)
         clean = self.root / "clean"
         path = self.root / "clean-offline.json"
         _write(path, _offline("passed"))

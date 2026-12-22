@@ -156,8 +156,16 @@ class OfflineBaselineTests(unittest.TestCase):
                     ]
                 ),
             )
-        self.assertIn("PASSED", report_md.read_text(encoding="utf-8"))
-        self.assertEqual("passed", json.loads(report_json.read_text(encoding="utf-8"))["status"])
+        rendered_report = report_md.read_text(encoding="utf-8")
+        self.assertIn("PASSED", rendered_report)
+        self.assertIn("Agent: OpenCode", rendered_report)
+        self.assertIn("Deferred agents: Claude Code, Codex, Pi", rendered_report)
+        self.assertIn("Live cases (1): case-one", rendered_report)
+        report_payload = json.loads(report_json.read_text(encoding="utf-8"))
+        self.assertEqual("passed", report_payload["status"])
+        self.assertEqual("measured", report_payload["agents"]["opencode"])
+        self.assertEqual("deferred", report_payload["agents"]["codex"])
+        self.assertEqual(1, report_payload["live_cases"]["count"])
 
     def test_candidate_requires_reason_and_rejects_invalid_source(self) -> None:
         with self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
@@ -173,7 +181,7 @@ class OfflineBaselineTests(unittest.TestCase):
 
     def test_budget_growth_and_changed_file_are_reported(self) -> None:
         self.fx.candidate()
-        (self.root / "docs" / "other.md").write_text("Other:\n- rule two expanded\n", encoding="utf-8")
+        (self.root / "docs" / "other.md").write_text("Other:\n- rule two!\n", encoding="utf-8")
         report = self.root / "report.json"
         with redirect_stdout(io.StringIO()):
             self.assertEqual(
@@ -183,7 +191,7 @@ class OfflineBaselineTests(unittest.TestCase):
         codes = {item["code"] for item in payload["violations"]}
         self.assertIn("budget_exceeded", codes)
         delta = payload["deltas"]["global_rules"]
-        self.assertGreater(delta["bytes_delta"], 0)
+        self.assertEqual(1, delta["bytes_delta"])
         self.assertIn(".config/opencode/AGENTS.md", delta["changed"])
 
     def test_duplicate_general_guidelines_and_missing_general_guidelines_fail(self) -> None:
@@ -208,6 +216,44 @@ class OfflineBaselineTests(unittest.TestCase):
         self.assertTrue(any("NOPE.md" in entry for entry in measurement.checks.broken_references))
         with redirect_stdout(io.StringIO()):
             self.assertEqual(1, benchmark_config.check(self.root))
+
+    def test_each_required_mutation_fails_independently(self) -> None:
+        def bump_budget(root: Path) -> None:
+            path = root / "docs" / "other.md"
+            path.write_text(path.read_text(encoding="utf-8") + "!", encoding="utf-8")
+
+        def duplicate_general(root: Path) -> None:
+            general = (root / "docs" / "general-guidelines.md").read_text(encoding="utf-8")
+            path = root / "docs" / "other.md"
+            path.write_text(path.read_text(encoding="utf-8") + "\n" + general, encoding="utf-8")
+
+        def remove_general(root: Path) -> None:
+            (root / "docs" / "general-guidelines.md").unlink()
+
+        def break_reference(root: Path) -> None:
+            guide = root / "skills" / "alpha" / "GUIDE.md"
+            guide.write_text("# Guide\n\n[missing](NOPE.md)\n", encoding="utf-8")
+
+        mutations = (
+            ("one byte over budget", bump_budget, "budget_exceeded", "opencode.global_rules"),
+            ("duplicate guidelines", duplicate_general, "measurement_invalid", "opencode.measurement"),
+            ("missing required rule", remove_general, "measurement_invalid", "opencode.measurement"),
+            ("broken skill reference", break_reference, "measurement_invalid", "opencode.measurement"),
+        )
+        for name, mutate, expected_code, expected_target in mutations:
+            with self.subTest(mutation=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                fixture = BaselineFixture(root)
+                fixture.candidate()
+                mutate(root)
+                report = root / "report.json"
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(1, benchmark_config.check(root, report_json=report))
+                violations = json.loads(report.read_text(encoding="utf-8"))["violations"]
+                self.assertTrue(
+                    any(item["code"] == expected_code and item["target"] == expected_target for item in violations),
+                    violations,
+                )
 
     def test_candidate_policy_change_requires_explicit_approval(self) -> None:
         _, old_policy = self.fx.candidate()
@@ -425,8 +471,22 @@ class OfflineBaselineTests(unittest.TestCase):
 
     def test_real_repository_baseline_passes(self) -> None:
         report = Path(self._tmp.name) / "real-report.json"
+        rendered = Path(self._tmp.name) / "real-report.md"
+        first = benchmark_config.measure(REPO_ROOT).to_obj()
+        second = benchmark_config.measure(REPO_ROOT).to_obj()
+        self.assertEqual(first, second)
         with redirect_stdout(io.StringIO()):
-            self.assertEqual(0, benchmark_config.check(REPO_ROOT, report_json=report))
+            self.assertEqual(
+                0,
+                benchmark_config.check(REPO_ROOT, report_json=report, report_markdown=rendered),
+            )
+        payload = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual("opencode", payload["agent"])
+        self.assertEqual(10, payload["live_cases"]["count"])
+        self.assertEqual("deferred", payload["agents"]["claude-code"])
+        markdown = rendered.read_text(encoding="utf-8")
+        self.assertIn("Live cases (10):", markdown)
+        self.assertIn("plsql-null-behavior", markdown)
 
 
 if __name__ == "__main__":

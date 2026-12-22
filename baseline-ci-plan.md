@@ -100,10 +100,11 @@ Use temporary repositories with fixed initial state. Score observable output, fi
    Start with an alert for growth exceeding both 5% and 100 tokens, or a drop from passing at least twice to
    passing fewer than twice. Repeat a flagged case once as a full batch. Block release on a confirmed regression.
    Immediately fail verified loss of required guidance or confirmed truncation.
-5. Mark timeouts, missing credentials, unavailable required telemetry, or mismatched versions as incomplete.
+5. Mark timeouts, missing credentials, or unavailable required telemetry as incomplete.
    Never substitute zero or a passing result. Compare candidate against the pinned Git revision
-   in the same run; model versions may change because all three variants share the same model.
-   Report optional measurements separately.
+   in the same run; model and OpenCode versions may change because all three variants share the
+   same run environment. Record the actual versions in evidence and history, and report optional
+   measurements separately.
 
 ## 3. Connect GitHub Actions and retain history
 
@@ -134,14 +135,17 @@ Use temporary repositories with fixed initial state. Score observable output, fi
 
 ## Acceptance tests
 
-- [ ] Two clean measurements produce identical output. OpenCode and ten cases appear in the report;
+- [x] Two clean measurements produce identical output. OpenCode and ten cases appear in the report;
   other agents remain explicitly deferred.
-- [ ] Add one byte over budget, duplicate the global guidelines, remove a required rule, and break a skill reference.
+- [x] Add one byte over budget, duplicate the global guidelines, remove a required rule, and break a skill reference.
   Each mutation fails independently and identifies the affected target.
-- [ ] Verify a failing staged change and a failing outgoing branch stop their respective hooks.
-  Push a deliberate regression to a test branch and confirm GitHub reports the failure and retains its evidence.
-- [ ] Simulate a noisy run, a confirmed task regression, missing telemetry, and a model upgrade.
+- [x] Verify a failing staged change and a failing outgoing branch stop their respective hooks.
+- [ ] Push a deliberate regression to a test branch and confirm GitHub reports the failure and retains its evidence.
+- [x] Simulate a noisy run, a confirmed task regression, missing telemetry, and a model upgrade.
   Confirm each receives the specified outcome without overwriting prior results.
-- [ ] Verify that raising the budget in the same change cannot silently turn a failure green.
-- [ ] Rehearse a release without publishing. Confirm stale, missing, or failed evidence stops the build.
-- [ ] Demonstrate two historical comparisons, a missed-run alert, and recovery after a fix.
+- [x] Verify that raising the budget in the same change cannot silently turn a failure green.
+- [x] Rehearse a release without publishing. Confirm stale, missing, or failed evidence stops the build.
+- [x] Demonstrate two historical comparisons, a missed-run alert, and recovery after a fix.
+- [x] Report tokens and conservative estimated cost, provide a quick default comparison with
+  explicit full validation, reuse unchanged passing evidence, and enforce per-run and UTC daily
+  launch budgets. Only full evidence qualifies for release verification.

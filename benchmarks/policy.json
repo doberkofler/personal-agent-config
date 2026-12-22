@@ -32,7 +32,7 @@
   "vendor_limits": {
     "max_global_rules_bytes": null,
     "recorded_violation_bytes": null,
-    "scope": "No global AGENTS.md truncation limit is documented for OpenCode V2.6.6; size alone is not truncation.",
-    "verified_version": "2.6.6"
+    "scope": "No global AGENTS.md truncation limit is documented for OpenCode V2.6.7; size alone is not truncation.",
+    "verified_version": "2.6.7"
   }
 }

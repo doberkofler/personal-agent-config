@@ -29,7 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
@@ -90,6 +90,12 @@ CHECK_TYPES = {
 }
 VERSION_PATTERN = re.compile(r"(\d+\.\d+\.\d+)")
 DEFAULT_TIMEOUT = 300
+# DeepSeek Flash list prices in USD per million tokens (off-peak, peak).
+INPUT_MISS_PRICES = (0.15, 0.30)
+CACHE_HIT_PRICES = (0.003, 0.006)
+OUTPUT_PRICES = (0.60, 1.20)
+USAGE_LEDGER_SCHEMA_VERSION = 1
+USAGE_PATH_WIDTH = 40
 
 type JsonObject = dict[str, object]
 
@@ -294,6 +300,39 @@ class Evaluation:
 
 
 @dataclass(frozen=True)
+class UsageRow:
+    """Token and estimated cost totals for one evidence file."""
+
+    path: str
+    model: str
+    opencode_version: str
+    sessions: str
+    tokens: int
+    input: int
+    cache_read: int
+    output: int
+    reasoning: int
+    cost_off_peak_usd: float
+    cost_peak_usd: float
+
+    def to_obj(self) -> JsonObject:
+        """Serialize deterministically."""
+        return {
+            "path": self.path,
+            "model": self.model,
+            "opencode_version": self.opencode_version,
+            "sessions": self.sessions,
+            "tokens": self.tokens,
+            "input": self.input,
+            "cache_read": self.cache_read,
+            "output": self.output,
+            "reasoning": self.reasoning,
+            "cost_off_peak_usd": round(self.cost_off_peak_usd, 6),
+            "cost_peak_usd": round(self.cost_peak_usd, 6),
+        }
+
+
+@dataclass(frozen=True)
 class Decision:
     """Final pass/fail decision after retrying every initially flagged case."""
 
@@ -306,6 +345,8 @@ class Decision:
     cleared_cases: tuple[str, ...]
     violations: tuple[JsonObject, ...]
     missing: tuple[str, ...]
+    mode: str = "full"
+    repetitions: int = 3
 
     def to_obj(self) -> JsonObject:
         """Serialize deterministically."""
@@ -314,6 +355,8 @@ class Decision:
             "agent": AGENT,
             "kind": "live-decision",
             "status": self.status,
+            "mode": self.mode,
+            "repetitions": self.repetitions,
             "completed_at": self.completed_at,
             "environment": self.environment.to_obj(),
             "inputs": self.inputs,
@@ -335,6 +378,88 @@ def _sha256(data: bytes) -> str:
 
 def _canonical_json(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _token_dict(tokens: TokenTotals | None) -> dict[str, int]:
+    if tokens is None:
+        return {}
+    return {
+        "input": tokens.input,
+        "output": tokens.output,
+        "reasoning": tokens.reasoning,
+        "cache_read": tokens.cache_read,
+        "cache_write": tokens.cache_write,
+    }
+
+
+def _add_tokens(target: dict[str, int], tokens: TokenTotals | None) -> int:
+    usage = _token_dict(tokens)
+    target.update({key: target.get(key, 0) + value for key, value in usage.items()})
+    return sum(usage.values())
+
+
+def _cost_range(totals: dict[str, int]) -> tuple[float, float]:
+    uncached = totals.get("input", 0) + totals.get("cache_write", 0)
+    cached = totals.get("cache_read", 0)
+    output = totals.get("output", 0) + totals.get("reasoning", 0)
+    off_peak = (uncached * INPUT_MISS_PRICES[0] + cached * CACHE_HIT_PRICES[0] + output * OUTPUT_PRICES[0]) / 1_000_000
+    peak = (uncached * INPUT_MISS_PRICES[1] + cached * CACHE_HIT_PRICES[1] + output * OUTPUT_PRICES[1]) / 1_000_000
+    return off_peak, peak
+
+
+def _format_usd(value: float) -> str:
+    return f"${value:.4f}" if value < 1 else f"${value:.2f}"
+
+
+class _TokenBudget:
+    """Track conservative upper-bound spending per run and UTC day."""
+
+    def __init__(
+        self,
+        *,
+        run_budget_usd: float | None,
+        daily_budget_usd: float | None,
+        ledger_path: Path | None,
+    ) -> None:
+        self.run_budget_usd = run_budget_usd
+        self.daily_budget_usd = daily_budget_usd
+        self.ledger_path = ledger_path
+        self.day = datetime.now(UTC).date().isoformat()
+        self.days: dict[str, float] = {}
+        self.run_cost = 0.0
+        if ledger_path is not None and ledger_path.is_file():
+            try:
+                loaded = json.loads(ledger_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                loaded = {}
+            days = loaded.get("days") if isinstance(loaded, dict) else None
+            if isinstance(days, dict):
+                self.days = {
+                    str(key): float(value)
+                    for key, value in days.items()
+                    if isinstance(key, str) and isinstance(value, (int, float)) and not isinstance(value, bool)
+                }
+        self.daily_spent = self.days.get(self.day, 0.0)
+
+    def exhausted(self) -> str | None:
+        if self.run_budget_usd is not None and self.run_cost >= self.run_budget_usd:
+            return f"run budget {_format_usd(self.run_budget_usd)} exhausted"
+        if self.daily_budget_usd is not None and self.daily_spent >= self.daily_budget_usd:
+            return f"daily budget {_format_usd(self.daily_budget_usd)} exhausted"
+        return None
+
+    def record(self, tokens: TokenTotals | None) -> None:
+        if tokens is None:
+            return
+        _, peak = _cost_range(_token_dict(tokens))
+        self.run_cost += peak
+        self.daily_spent += peak
+        if self.ledger_path is not None:
+            self.days[self.day] = self.daily_spent
+            _write_json(
+                self.ledger_path,
+                {"schema_version": USAGE_LEDGER_SCHEMA_VERSION, "days": self.days},
+            )
 
 
 def _write_json(path: Path, value: JsonObject) -> None:
@@ -614,8 +739,10 @@ def parse_evidence(value: object, name: str = "evidence") -> Evidence:
         started_at=_string(run_obj.get("started_at"), f"{name}.run.started_at"),
         completed_at=_string(run_obj.get("completed_at"), f"{name}.run.completed_at"),
     )
-    _parse_timestamp(run.started_at, f"{name}.run.started_at")
-    _parse_timestamp(run.completed_at, f"{name}.run.completed_at")
+    started_at = _parse_timestamp(run.started_at, f"{name}.run.started_at")
+    completed_at = _parse_timestamp(run.completed_at, f"{name}.run.completed_at")
+    if completed_at < started_at:
+        _fail(f"{name}.run.completed_at cannot precede started_at")
     cases_obj = _object(obj.get("cases"), f"{name}.cases")
     cases: dict[str, dict[str, tuple[Repetition, ...]]] = {}
     for case_id, raw_variants in cases_obj.items():
@@ -1054,7 +1181,7 @@ def _score_case(
             text = check_path.read_text(encoding="utf-8", errors="replace") if check_path.is_file() else ""
             matched = _text_matches(text, check.text, regex=check.regex)
             if (check.kind == "file_contains") != matched:
-                failures.append(f"{check.kind}:{check.path}")
+                failures.append(f"{check.kind}:{check.path}:{check.text}")
         elif check.kind == "file_equals":
             check_path = project / check.path
             if not check_path.is_file() or check_path.read_text(encoding="utf-8", errors="replace") != check.value:
@@ -1291,12 +1418,16 @@ def _format_duration(seconds: float) -> str:
 
 
 class _Progress:
-    """Report session progress and a running ETA to standard error."""
+    """Report session progress, token usage, cost, and a running ETA."""
 
-    def __init__(self, total: int) -> None:
+    def __init__(self, total: int, *, budget_usd: float | None = None) -> None:
         self.total = total
+        self.budget_usd = budget_usd
         self.completed = 0
         self.started = time.monotonic()
+        self.tokens = 0
+        self.spent_peak = 0.0
+        self.usage: dict[str, int] = {}
 
     def start(self, case_id: str, variant: str, number: int, count: int) -> str:
         label = f"{case_id} {variant} {number}/{count}"
@@ -1323,7 +1454,17 @@ class _Progress:
             outcome = "failed"
         else:
             outcome = record.status
-        print(f"    {label}: {outcome} in {elapsed:.1f}s | ETA {eta}", file=sys.stderr, flush=True)
+        if record.session_tokens is None:
+            usage = " | tokens unavailable"
+        else:
+            session_tokens = _add_tokens(self.usage, record.session_tokens)
+            self.tokens += session_tokens
+            _, self.spent_peak = _cost_range(self.usage)
+            budget = ""
+            if self.budget_usd is not None:
+                budget = f" | budget {self.spent_peak / self.budget_usd:.0%}"
+            usage = f" | {session_tokens:,} tok | total {self.tokens:,} | ~${self.spent_peak:.4f}{budget}"
+        print(f"    {label}: {outcome} in {elapsed:.1f}s{usage} | ETA {eta}", file=sys.stderr, flush=True)
 
 
 def run_evidence(
@@ -1338,13 +1479,14 @@ def run_evidence(
     cases_dir: Path | None = None,
     timeout: int = DEFAULT_TIMEOUT,
     show_progress: bool = False,
+    budget_usd: float | None = None,
+    daily_budget_usd: float | None = None,
+    ledger_path: Path | None = None,
 ) -> Evidence:
     """Run control, reference and candidate sessions under one model and return compact evidence."""
     if not model.strip():
         _fail("a model identifier is required for live sessions")
     version = _version(executable)
-    if version != policy.vendor_limits.verified_version:
-        _fail(f"OpenCode version mismatch: expected {policy.vendor_limits.verified_version}, found {version}")
     cases = load_cases(cases_dir or root / "benchmarks" / "cases", policy)
     selected = set(case_ids) if case_ids is not None else {case.case_id for case in cases}
     missing_cases = selected - {case.case_id for case in cases}
@@ -1355,7 +1497,12 @@ def run_evidence(
         _fail("repetitions must be at least 1")
     inputs = current_inputs(root, policy)
     selected_cases = [case for case in cases if case.case_id in selected]
-    progress = _Progress(len(selected_cases) * count * len(VARIANTS)) if show_progress else None
+    budget = _TokenBudget(
+        run_budget_usd=budget_usd,
+        daily_budget_usd=daily_budget_usd,
+        ledger_path=ledger_path,
+    )
+    progress = _Progress(len(selected_cases) * count * len(VARIANTS), budget_usd=budget_usd) if show_progress else None
     results: dict[str, dict[str, tuple[Repetition, ...]]] = {}
     missing: list[str] = []
     with _reference_tree(root, inputs["reference_revision"]) as reference:
@@ -1366,15 +1513,20 @@ def run_evidence(
                 for variant in order:
                     label = progress.start(case.case_id, variant, index + 1, count) if progress else ""
                     session_started = time.monotonic()
-                    record = _run_session(
-                        root=reference if variant == "reference" else root,
-                        case=case,
-                        variant=variant,
-                        executable=executable,
-                        model=model,
-                        timeout=timeout,
-                        repetition_number=index + 1,
-                    )
+                    exhausted = budget.exhausted()
+                    if exhausted is not None:
+                        record = _incomplete(index + 1, exhausted)
+                    else:
+                        record = _run_session(
+                            root=reference if variant == "reference" else root,
+                            case=case,
+                            variant=variant,
+                            executable=executable,
+                            model=model,
+                            timeout=timeout,
+                            repetition_number=index + 1,
+                        )
+                        budget.record(record.session_tokens)
                     if progress:
                         progress.finish(label, time.monotonic() - session_started, record)
                     per_variant[variant].append(record)
@@ -1394,7 +1546,7 @@ def run_evidence(
         environment=environment,
         inputs=inputs,
         repetitions=count,
-        run=run,
+        run=replace(run, completed_at=_now()),
         cases=results,
         missing=tuple(missing),
     )
@@ -1433,11 +1585,6 @@ def evaluate_evidence(
     missing: list[str] = []
     flags: list[str] = []
     case_rows: dict[str, JsonObject] = {}
-    if evidence.environment.opencode_version != policy.vendor_limits.verified_version:
-        missing.append(
-            f"version mismatch: evidence {evidence.environment.opencode_version} differs from policy "
-            f"{policy.vendor_limits.verified_version}"
-        )
     if evidence.status != "complete":
         missing.extend(evidence.missing or ("live evidence is incomplete",))
     selected = tuple(case_ids) if case_ids is not None else policy.live.required_cases
@@ -1547,6 +1694,7 @@ def confirm(
     retry_evidence: Evidence | None,
     *,
     completed_at: str | None = None,
+    mode: str = "full",
 ) -> Decision:
     """Decide after retrying every initially flagged case as a fresh batch."""
     if initial.status == "pass":
@@ -1560,6 +1708,8 @@ def confirm(
             cleared_cases=(),
             violations=initial.violations,
             missing=initial.missing,
+            mode=mode,
+            repetitions=initial_evidence.repetitions,
         )
     if initial.status in ("incomplete", "fail"):
         return Decision(
@@ -1572,6 +1722,8 @@ def confirm(
             cleared_cases=(),
             violations=initial.violations,
             missing=initial.missing,
+            mode=mode,
+            repetitions=initial_evidence.repetitions,
         )
     if retry is None or retry_evidence is None:
         return Decision(
@@ -1584,6 +1736,8 @@ def confirm(
             cleared_cases=(),
             violations=initial.violations,
             missing=("flagged cases were not retried",),
+            mode=mode,
+            repetitions=initial_evidence.repetitions,
         )
     confirmed = tuple(sorted(case for case in initial.flagged if case in retry.flagged))
     cleared = tuple(sorted(case for case in initial.flagged if case not in retry.flagged and case not in retry.missing))
@@ -1612,6 +1766,8 @@ def confirm(
         cleared_cases=cleared,
         violations=violations,
         missing=missing,
+        mode=mode,
+        repetitions=retry_evidence.repetitions,
     )
 
 
@@ -1628,10 +1784,75 @@ def _run_metadata(args: argparse.Namespace, started: str, completed: str) -> Run
     )
 
 
+def _reusable_decision(
+    path: Path,
+    *,
+    inputs: dict[str, str],
+    model: str,
+    version: str,
+    mode: str,
+    repetitions: int,
+    max_age_days: int,
+) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        obj = _read_json(path)
+    except LiveError:
+        return False
+    if obj.get("kind") != "live-decision" or obj.get("status") != "pass":
+        return False
+    if obj.get("mode") != mode or obj.get("repetitions") != repetitions:
+        return False
+    environment = obj.get("environment")
+    if not isinstance(environment, dict):
+        return False
+    if environment.get("model") != model or environment.get("opencode_version") != version:
+        return False
+    stored_inputs = obj.get("inputs")
+    if not isinstance(stored_inputs, dict) or {str(k): v for k, v in stored_inputs.items()} != inputs:
+        return False
+    try:
+        completed = _parse_timestamp(obj.get("completed_at"), f"{path}.completed_at")
+    except LiveError:
+        return False
+    now = datetime.now(UTC)
+    return not (completed > now + timedelta(days=1) or now - completed > timedelta(days=max_age_days))
+
+
 def _suite(args: argparse.Namespace) -> int:
     root = args.root
     policy = load_policy(args.policy or root / "benchmarks" / "policy.json")
     executable = _resolve_executable(args.opencode)
+    output_dir = args.output_dir
+    mode = "quick" if args.quick else "full"
+    if mode == "quick":
+        policy = replace(
+            policy,
+            live=replace(policy.live, repetitions=1, min_pass_repetitions=1),
+        )
+    decision_path = output_dir / "decision.json"
+    if args.reuse:
+        inputs = current_inputs(root, policy)
+        if _reusable_decision(
+            decision_path,
+            inputs=inputs,
+            model=args.model,
+            version=_version(executable),
+            mode=mode,
+            repetitions=policy.live.repetitions,
+            max_age_days=policy.live.release_max_age_days,
+        ):
+            print(f"reusing current live decision: {decision_path}")
+            return 0
+    for name in (
+        "initial-evidence.json",
+        "initial-evaluation.json",
+        "retry-evidence.json",
+        "retry-evaluation.json",
+        "decision.json",
+    ):
+        (output_dir / name).unlink(missing_ok=True)
     started = args.started_at or _now()
     initial_evidence = run_evidence(
         root,
@@ -1642,8 +1863,10 @@ def _suite(args: argparse.Namespace) -> int:
         cases_dir=args.cases_dir,
         timeout=args.timeout,
         show_progress=True,
+        budget_usd=args.budget_usd,
+        daily_budget_usd=args.daily_budget_usd,
+        ledger_path=args.ledger,
     )
-    output_dir = args.output_dir
     _write_json(output_dir / "initial-evidence.json", initial_evidence.to_obj())
     initial = evaluate_evidence(initial_evidence, policy)
     _write_json(output_dir / "initial-evaluation.json", initial.to_obj())
@@ -1660,6 +1883,9 @@ def _suite(args: argparse.Namespace) -> int:
             cases_dir=args.cases_dir,
             timeout=args.timeout,
             show_progress=True,
+            budget_usd=args.budget_usd,
+            daily_budget_usd=args.daily_budget_usd,
+            ledger_path=args.ledger,
         )
         _write_json(output_dir / "retry-evidence.json", retry_evidence.to_obj())
         retry_evaluation = evaluate_evidence(retry_evidence, policy, case_ids=initial.flagged)
@@ -1670,9 +1896,10 @@ def _suite(args: argparse.Namespace) -> int:
         retry_evaluation,
         retry_evidence,
         completed_at=_now(),
+        mode=mode,
     )
     _write_json(output_dir / "decision.json", decision.to_obj())
-    print(f"live baseline decision: {decision.status}")
+    print(f"live baseline decision ({mode}): {decision.status}")
     return 0 if decision.status == "pass" else 1
 
 
@@ -1689,10 +1916,96 @@ def _evaluate_command(args: argparse.Namespace) -> int:
     return 0 if evaluation.status == "pass" else 1
 
 
+def _usage_rows(paths: Iterable[Path]) -> list[UsageRow]:
+    rows: list[UsageRow] = []
+    seen: set[Path] = set()
+    for raw_path in paths:
+        candidate_files = sorted(raw_path.glob("*.json")) if raw_path.is_dir() else [raw_path]
+        for path in candidate_files:
+            resolved = path.resolve()
+            if resolved in seen or not path.is_file():
+                continue
+            seen.add(resolved)
+            try:
+                evidence = load_evidence(path)
+            except LiveError:
+                continue
+            usage: dict[str, int] = {}
+            complete = 0
+            total = 0
+            for variants in evidence.cases.values():
+                for repetitions in variants.values():
+                    for repetition in repetitions:
+                        total += 1
+                        complete += repetition.status == "complete"
+                        _add_tokens(usage, repetition.session_tokens)
+            off_peak, peak = _cost_range(usage)
+            rows.append(
+                UsageRow(
+                    path=str(path),
+                    model=evidence.environment.model,
+                    opencode_version=evidence.environment.opencode_version,
+                    sessions=f"{complete}/{total}",
+                    tokens=sum(usage.values()),
+                    input=usage.get("input", 0),
+                    cache_read=usage.get("cache_read", 0),
+                    output=usage.get("output", 0),
+                    reasoning=usage.get("reasoning", 0),
+                    cost_off_peak_usd=off_peak,
+                    cost_peak_usd=peak,
+                )
+            )
+    return rows
+
+
+def _usage_command(args: argparse.Namespace) -> int:
+    rows = _usage_rows(args.paths or [Path(".baseline/live"), Path(".baseline/quick")])
+    total = {
+        key: sum(getattr(row, key) for row in rows) for key in ("tokens", "input", "cache_read", "output", "reasoning")
+    }
+    off_peak = sum(row.cost_off_peak_usd for row in rows)
+    peak = sum(row.cost_peak_usd for row in rows)
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "rows": [row.to_obj() for row in rows],
+                    "total": {**total, "cost_off_peak_usd": round(off_peak, 6), "cost_peak_usd": round(peak, 6)},
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        return 0
+    if not rows:
+        print("no live OpenCode evidence found")
+        return 0
+    header = (
+        f"{'Evidence':{USAGE_PATH_WIDTH}} {'Sessions':>8} {'Total':>12} {'Input':>11} "
+        f"{'Cached':>12} {'Output':>9} {'Reasoning':>9} {'Est. USD':>20}"
+    )
+    print(header)
+    for row in rows:
+        label = row.path if len(row.path) <= USAGE_PATH_WIDTH else "..." + row.path[-(USAGE_PATH_WIDTH - 3) :]
+        estimated = f"{_format_usd(row.cost_off_peak_usd)}-{_format_usd(row.cost_peak_usd)}"
+        print(
+            f"{label:{USAGE_PATH_WIDTH}} {row.sessions:>8} {row.tokens:>12,} {row.input:>11,} "
+            f"{row.cache_read:>12,} {row.output:>9,} {row.reasoning:>9,} {estimated:>20}"
+        )
+    print(
+        f"{'TOTAL':{USAGE_PATH_WIDTH}} {'':>8} {total['tokens']:>12,} {total['input']:>11,} "
+        f"{total['cache_read']:>12,} {total['output']:>9,} {total['reasoning']:>9,} "
+        f"{_format_usd(off_peak) + '-' + _format_usd(peak):>20}"
+    )
+    print("Estimates use DeepSeek Flash list prices; reasoning is conservatively billed as output.")
+    return 0
+
+
 def _verify_release(args: argparse.Namespace) -> int:
     root = args.root
     policy = load_policy(args.policy or root / "benchmarks" / "policy.json")
     inputs = current_inputs(root, policy)
+    expected_model = args.model.strip() if isinstance(args.model, str) else None
     now = _parse_timestamp(args.now, "--now") if args.now else datetime.now(UTC)
     history = args.history_dir
     if not history.is_dir():
@@ -1706,12 +2019,20 @@ def _verify_release(args: argparse.Namespace) -> int:
             continue
         if obj.get("kind") != "live-decision" or obj.get("agent") != AGENT:
             continue
+        if (
+            obj.get("mode", "full") != "full"
+            or obj.get("repetitions", policy.live.repetitions) != policy.live.repetitions
+        ):
+            continue
         env = obj.get("environment")
         if not isinstance(env, dict):
             continue
-        if env.get("opencode_version") != policy.vendor_limits.verified_version:
+        if not isinstance(env.get("opencode_version"), str) or not str(env.get("opencode_version")).strip():
             continue
-        if not isinstance(env.get("model"), str) or not str(env.get("model")).strip():
+        model = env.get("model")
+        if not isinstance(model, str) or not model.strip():
+            continue
+        if expected_model and model != expected_model:
             continue
         stored_inputs = obj.get("inputs")
         if not isinstance(stored_inputs, dict) or {str(k): v for k, v in stored_inputs.items()} != inputs:
@@ -1749,6 +2070,9 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--run-url", default="")
     parser.add_argument("--trigger", default="manual")
     parser.add_argument("--started-at")
+    parser.add_argument("--budget-usd", type=float, help="stop launching sessions after this conservative run cost")
+    parser.add_argument("--daily-budget-usd", type=float, help="stop launching sessions after this UTC daily cost")
+    parser.add_argument("--ledger", type=Path, help="persist daily conservative spending in this JSON file")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1757,7 +2081,14 @@ def _parser() -> argparse.ArgumentParser:
 
     suite = subparsers.add_parser("suite", help="run evidence, retry flags, and write a decision")
     _add_run_arguments(suite)
+    suite.add_argument("--quick", action="store_true", help="run one repetition per case for quick feedback")
+    suite.add_argument("--reuse", action="store_true", help="reuse a fresh passing matching decision")
     suite.set_defaults(handler=_suite)
+
+    usage = subparsers.add_parser("usage", help="report tokens and estimated cost from evidence files")
+    usage.add_argument("--path", action="append", dest="paths", type=Path)
+    usage.add_argument("--json", action="store_true")
+    usage.set_defaults(handler=_usage_command)
 
     evaluate = subparsers.add_parser("evaluate", help="compare live evidence with a reference")
     evaluate.add_argument("--policy", type=Path)
@@ -1769,6 +2100,7 @@ def _parser() -> argparse.ArgumentParser:
     verify.add_argument("--root", type=Path, default=ROOT)
     verify.add_argument("--policy", type=Path)
     verify.add_argument("--history-dir", type=Path, required=True)
+    verify.add_argument("--model", help="require evidence measured with this model identifier")
     verify.add_argument("--now")
     verify.set_defaults(handler=_verify_release)
 
@@ -1797,6 +2129,9 @@ def _run_command(args: argparse.Namespace) -> int:
         cases_dir=args.cases_dir,
         timeout=args.timeout,
         show_progress=True,
+        budget_usd=args.budget_usd,
+        daily_budget_usd=args.daily_budget_usd,
+        ledger_path=args.ledger,
     )
     _write_json(args.output, evidence.to_obj())
     print(f"live evidence: {evidence.status} ({len(evidence.cases)} cases)")

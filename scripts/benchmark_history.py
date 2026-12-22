@@ -300,6 +300,26 @@ def trends(
         f"{_cell((passing_decision or {}).get('status'))} | {_cell((latest_decision or {}).get('status'))} |"
     )
     lines.extend([decision_row, ""])
+    if decisions:
+        lines.extend(
+            [
+                "## Recent live decisions",
+                "",
+                "| Recorded | Revision | Model | Status |",
+                "| --- | --- | --- | --- |",
+            ]
+        )
+        for decision in sorted(decisions, key=_history_time, reverse=True)[:5]:
+            history = decision.get("history")
+            history_obj = history if isinstance(history, dict) else {}
+            environment = decision.get("environment")
+            environment_obj = environment if isinstance(environment, dict) else {}
+            revision = _cell(history_obj.get("revision"))
+            lines.append(
+                f"| {_cell(decision.get('completed_at'))} | {revision[:12]} | "
+                f"{_cell(environment_obj.get('model'))} | {_cell(decision.get('status'))} |"
+            )
+        lines.append("")
     evaluations = [item for item in records if item.get("kind") == "live-evaluation"]
     latest_eval = _latest(evaluations, _always)
     latest_cases = latest_eval.get("cases") if latest_eval is not None else None
@@ -308,18 +328,26 @@ def trends(
             [
                 "## Latest live cases",
                 "",
-                "| Case | Status | Candidate startup tokens | Candidate passes |",
-                "| --- | --- | ---: | ---: |",
+                (
+                    "| Case | Status | Control tokens | Reference tokens | Candidate tokens "
+                    "| Control passes | Reference passes | Candidate passes |"
+                ),
+                "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
             ]
         )
         for case_id, row in sorted(latest_cases.items()):
             if not isinstance(row, dict):
                 continue
             variants = row.get("variants")
-            candidate = variants.get("candidate") if isinstance(variants, dict) else None
-            tokens = candidate.get("startup_tokens") if isinstance(candidate, dict) else None
-            passes = candidate.get("passes") if isinstance(candidate, dict) else None
-            lines.append(f"| {case_id} | {_cell(row.get('status'))} | {_cell(tokens)} | {_cell(passes)} |")
+            variant_rows = variants if isinstance(variants, dict) else {}
+            values: list[object] = [case_id, row.get("status")]
+            for variant in ("control", "reference", "candidate"):
+                entry = variant_rows.get(variant)
+                values.append(entry.get("startup_tokens") if isinstance(entry, dict) else None)
+            for variant in ("control", "reference", "candidate"):
+                entry = variant_rows.get(variant)
+                values.append(entry.get("passes") if isinstance(entry, dict) else None)
+            lines.append("| " + " | ".join(_cell(value) for value in values) + " |")
     return "\n".join(lines).rstrip() + "\n"
 
 
