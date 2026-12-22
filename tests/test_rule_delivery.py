@@ -81,7 +81,7 @@ class RuleDeliveryTests(unittest.TestCase):
         self.assertEqual(("duplicate:general-guidelines.md",), check_request([NATIVE, SYSTEM], DOCS, EXPECTED))
 
     def test_substituted_truncated_and_irrelevant_system_documents(self) -> None:
-        for extra in (TS[:-3], TS.replace("strict", "loose"), REACT, "# React Component Rules\nShadow"):
+        for extra in (TS[:-3], TS.replace("strict", "loose"), REACT, "# React Component Rules\nShadow", f"  {TS[:-3]}"):
             with self.subTest(extra=extra):
                 self.assertTrue(check_request([NATIVE, {"role": "system", "content": extra}], DOCS, EXPECTED))
         catalog = {"role": "system", "content": "Available: react-rules, typescript-rules"}

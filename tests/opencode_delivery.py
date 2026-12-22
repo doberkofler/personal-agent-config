@@ -6,6 +6,7 @@ tests the evidence checker without requiring a local OpenCode installation.
 
 from __future__ import annotations
 
+import json
 import unittest
 from typing import TYPE_CHECKING, override
 
@@ -20,12 +21,14 @@ from scripts.rule_delivery import check_request
 from sync_ai_rules import render_block
 from tests.harness import REPO_ROOT
 from tests.opencode_provider import run_script
+from tests.test_opencode_profile import CASE_SCOPES
 
 if TYPE_CHECKING:
     from tests.opencode_provider import Call
 
 GENERAL = "general-guidelines.md"
 TS = "typescript-rules.md"
+SQL = "sql-plsql-rules.md"
 NEW_FILE = "src/nested/added.ts"
 WRITE: Call = ("write", {"path": NEW_FILE, "content": "export {};\n"})
 SHELL: Call = ("shell", {"command": "echo '-- checked' >> query.sql"})
@@ -59,7 +62,11 @@ class DeliveryTests(unittest.TestCase):
         _prepare_project(self.cases["typescript-modules"], self.project)
 
     def _probe(
-        self, expected: tuple[str, ...], *steps: tuple[list[Call], str | None], patch: bool = False
+        self,
+        expected: tuple[str, ...],
+        *steps: tuple[list[Call], str | None],
+        patch: bool = False,
+        scopes: tuple[str, ...] | None = None,
     ) -> list[tuple[str, ...]]:
         """Check each prescribed mutation against the request that produced it, including negative controls."""
         results: list[tuple[str, ...]] = []
@@ -79,10 +86,15 @@ class DeliveryTests(unittest.TestCase):
                 return []
             calls, target = steps[turn - 1]
             if target:
+                if not isinstance(messages, list):
+                    self.fail("missing provider messages")
+                system = "\n".join(msg["content"] for msg in messages if msg["role"] == "system")
+                self.assertTrue(system.partition("Instructions from: ")[0].strip(), "missing built-in prompt")
+                self.system = system
                 results.append(check_request(messages, self.documents, expected))
             return calls
 
-        run_script(self.home, self.project, respond, patch=patch)
+        run_script(self.home, self.project, respond, patch=patch, scopes=scopes)
         self.assertEqual(turn, len(steps) + 1, "missing provider request or unconfirmed final mutation")
         self.assertTrue(_project_snapshot(self.project) == before, "change after final request")
         return results
@@ -115,3 +127,54 @@ class DeliveryTests(unittest.TestCase):
         (self.project / TS).write_text(self.documents[TS], encoding="utf-8")
         read: Call = ("read", {"path": TS})
         self.assertEqual(self._probe((GENERAL, TS), ([read], None), ([PATCH], "src/index.ts"), patch=True), [()])
+
+    def test_scoped_edits(self) -> None:
+        """Check each fixture's independent expectations at its first existing-file edit."""
+        for case in self.cases.values():
+            with self.subTest(case=case.case_id):
+                self.project = self.home.parent / case.case_id
+                _prepare_project(case, self.project)
+                (target,) = case.allowed_changes
+                before = (self.project / target).read_text(encoding="utf-8")
+                edit: Call = ("edit", {"path": target, "oldString": before, "newString": before + "checked\n"})
+                self.assertEqual(
+                    self._probe(case.expected_rules, ([edit], target), scopes=CASE_SCOPES[case.case_id]), [()]
+                )
+
+    def test_wrong_scope_does_not_prevent_a_write(self) -> None:
+        """A scripted client can ignore the scope notice; the check must catch the omission."""
+        self.assertEqual(self._probe((GENERAL, TS), ([WRITE], NEW_FILE), scopes=("general",)), [(f"missing:{TS}",)])
+
+    def test_scoped_direct_patch(self) -> None:
+        """Receive mandatory guidance without a preceding file read."""
+        self.assertEqual(
+            self._probe((GENERAL, TS), ([PATCH], "src/index.ts"), patch=True, scopes=("typescript",)), [()]
+        )
+
+    def test_mixed_scope_and_return_to_default(self) -> None:
+        """Keep project instructions, user prose, built-in prompt and catalog through a round trip."""
+        original = "User preface.\n" + self.rules.read_text(encoding="utf-8") + "User ending.\n"
+        self.rules.write_text(original, encoding="utf-8")
+        (self.project / "AGENTS.md").write_text("Project marker.\n", encoding="utf-8")
+        fallback = self.home / ".claude/CLAUDE.md"
+        fallback.parent.mkdir()
+        fallback.write_text("Fallback marker.\n", encoding="utf-8")
+        self.assertEqual(
+            self._probe((GENERAL, TS, SQL), ([WRITE], NEW_FILE), ([SHELL], "query.sql"), scopes=("typescript", "sql")),
+            [(), ()],
+        )
+        prefix = self.system.partition("Instructions from: ")[0]
+        for marker in ("User preface.", "User ending.", "Project marker."):
+            self.assertEqual(self.system.count(marker), 1)
+        self.assertFalse("Fallback marker." in self.system)
+        self.assertTrue(self.rules.read_text(encoding="utf-8") == original)
+        self.assertEqual(self._probe(tuple(self.documents), ([SHELL], "query.sql")), [()])
+        self.assertTrue(self.system.partition("Instructions from: ")[0] == prefix, "built-in prompt or catalog changed")
+
+    def test_inherited_duplicate_detected(self) -> None:
+        """An independent project instruction can add another copy to a session."""
+        (self.project / TS).write_text(self.documents[TS], encoding="utf-8")
+        (self.project / "opencode.jsonc").write_text(json.dumps({"instructions": [TS]}), encoding="utf-8")
+        self.assertEqual(
+            self._probe((GENERAL, TS), ([WRITE], NEW_FILE), scopes=("typescript",)), [(f"duplicate:{TS}",)]
+        )

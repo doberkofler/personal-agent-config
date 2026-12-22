@@ -119,6 +119,40 @@ To update, install a newer release tag, or
 
 Optional alias: `alias ai-rules='python3 ~/.ai-rules/src/sync_ai_rules.py'`.
 
+### Select technical standards for an OpenCode session
+
+Ordinary `opencode` launches keep all six rules. For a task with a known scope, start a fresh session
+from this checkout with Python 3.12 and a synchronized OpenCode installation:
+
+```bash
+python -m scripts.opencode_profile ../my-project mui lint --preview
+python -m scripts.opencode_profile ../my-project mui lint
+```
+
+`--preview` checks the temporary global file and reports its size without starting OpenCode.
+Launching the TUI uses your usual providers, credentials and session storage. Normal inference charges apply.
+Select **all** relevant scopes up front. Every profile includes the complete general guidelines once.
+
+| Scope | Additional initial guidance |
+| --- | --- |
+| `general` | None. Use alone for tasks outside the technical standards. |
+| `typescript` | TypeScript |
+| `react` | TypeScript and React |
+| `mui` | TypeScript, React and Material UI |
+| `lint` | TypeScript, Oxlint and Oxfmt |
+| `sql` | SQL and PL/SQL. The `oracle-local` operational skill stays separate. |
+
+Combine scopes, e.g. `typescript sql`. Overlapping documents load once.
+The selection applies throughout the session. It cannot detect a change of task or enforce a stop before an
+out-of-scope edit. If scope is uncertain or expands, start a new ordinary `opencode` session.
+Use fresh sessions only. Existing project and configured instructions still apply and may duplicate standards.
+
+The [launcher](scripts/opencode_profile.py) uses `--standalone` and a temporary sibling of `~/.config/opencode/`.
+It preserves personal text around the managed block and links other configuration entries to their originals.
+This requires symlink support. Settings and resources remain shared; avoid editing configuration in this session.
+The launcher removes the temporary directory on normal exit. It makes no project or installer changes.
+See the [delivery checks, startup estimates and limitations](benchmarks/opencode-profiles.md).
+
 ### Trust and update model
 
 Installing runs code from this repository. Releases are built by CI from an

@@ -68,14 +68,18 @@ Use skills for optional expertise.
 
 - [x] [Compare OpenCode skills with initial instructions](benchmarks/opencode-skills-evaluation.md)
   in isolated projects. Both local models missed mandatory guidance before some edits.
-- [ ] Check the full text visible to the model before the first edit to each file, including skill results.
-  Reject missing, late, duplicated or overridden standards. Keep unknown ordering incomplete.
+- [x] [Verify full rule text on scripted OpenCode edit requests](benchmarks/opencode-profiles.md),
+  including earlier tool results. Reject missing, late, duplicated or substituted standards.
+- [x] Offer explicit OpenCode session scopes that preserve the full default outside a selected session.
+  Verify new files, direct patches, shell edits and rollback with the installed CLI.
+- [ ] Calibrate the selected scopes with real model behavior separately from ordinary global release evidence.
+  Keep unknown edit ordering incomplete and check for task changes outside the selected scopes.
 - [ ] Verify discovery, overrides, and size limits for each supported agent version.
 - [ ] Configure project-wide standards through OpenCode `instructions`, Claude Code `@` imports,
   and project `AGENTS.md` files for Codex and Pi.
 - [ ] Use Claude Code `paths:` rules and nested instructions where supported.
   Test new files and shell edits. Check actual framework usage before applying React or MUI rules.
-- [ ] Allow TypeScript, React, and MUI guidance to load together.
+- [x] Allow TypeScript, React, and MUI guidance to load together in OpenCode.
   Keep Oracle coding standards separate from the `oracle-local` database workflow.
 - [ ] Repeat the baseline tasks under the same conditions. Compare token use, rule loading, adherence,
   and task outcomes. Resolve regressions before retiring existing coverage.

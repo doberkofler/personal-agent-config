@@ -102,7 +102,8 @@ def _check(name: str, body: str, sources: tuple[_Source, ...], *, required: bool
             return f"duplicate:{name}"
         if source == name and text != body:
             return f"altered:{name}"
-        if copies != text.splitlines().count(heading) or (copies and f"\n{body}\n" not in f"\n{text}\n"):
+        headings = sum(line.strip() == heading for line in text.splitlines())
+        if copies != headings or (copies and f"\n{body}\n" not in f"\n{text}\n"):
             return f"altered:{name}"
         if copies and source is not None and (source != name or name == _GENERAL):
             return f"untrusted:{name}"

@@ -10,10 +10,12 @@ import json
 import secrets
 import subprocess
 import threading
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import TYPE_CHECKING, override
 
 from scripts.benchmark_sessions import LiveError, _command_env
+from scripts.opencode_profile import profile_directory
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -71,13 +73,15 @@ def _handler(respond: Respond, errors: list[Exception], token: str) -> type[Base
     return Handler
 
 
-def run_script(home: Path, project: Path, respond: Respond, *, patch: bool = False) -> None:
+def run_script(
+    home: Path, project: Path, respond: Respond, *, patch: bool = False, scopes: tuple[str, ...] | None = None
+) -> None:
     """Run a bounded private session in a disposable home without auto-approval."""
     # This local alias makes OpenCode expose the patch tool instead of edit/write.
     model = "gpt-5.3-codex" if patch else "scripted"
     errors: list[Exception] = []
     token = secrets.token_hex(12)
-    with HTTPServer(("127.0.0.1", 0), _handler(respond, errors, token)) as server:
+    with HTTPServer(("127.0.0.1", 0), _handler(respond, errors, token)) as server, ExitStack() as stack:
         config = {
             "update": "disable",
             "model": f"probe/{model}",
@@ -95,7 +99,8 @@ def run_script(home: Path, project: Path, respond: Respond, *, patch: bool = Fal
                 {"action": "provider.use", "resource": "probe", "effect": "allow"},
             ],
         }
-        (home / ".config/opencode/opencode.json").write_text(json.dumps(config), encoding="utf-8")
+        installed = home / ".config/opencode"
+        (installed / "opencode.json").write_text(json.dumps(config), encoding="utf-8")
         temp = home / "tmp"
         temp.mkdir(exist_ok=True)
         env = _command_env(
@@ -104,11 +109,15 @@ def run_script(home: Path, project: Path, respond: Respond, *, patch: bool = Fal
             extra={
                 "TMPDIR": str(temp),
                 "LOCAL_TEST_TOKEN": token,
+                "OPENCODE_DISABLE_MODELS_FETCH": "1",
                 "NO_PROXY": "127.0.0.1,localhost",
                 "HTTP_PROXY": "http://127.0.0.1:1",
                 "HTTPS_PROXY": "http://127.0.0.1:1",
             },
         )
+        if scopes is not None:
+            profile = stack.enter_context(profile_directory(installed, scopes))
+            env["OPENCODE_CONFIG_DIR"] = str(profile)
         thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
         thread.start()
         try:
