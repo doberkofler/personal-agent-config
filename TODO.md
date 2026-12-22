@@ -1,19 +1,17 @@
 # Personal Agent Configuration — TODO
 
-**Next:** Record the baseline before changing any distributed rules.
+**Next:** Implement the [continuous baseline checks](baseline-ci-plan.md) before changing distributed rules.
 Keep `docs/general-guidelines.md` fully loaded in every session across OpenCode, Claude Code, Codex, and Pi.
 Preserve each agent's built-in prompt.
 
 ## 1. Measure the baseline
 
-- [ ] Prepare about ten repeatable tasks covering Git, documentation, TypeScript, React, MUI, linting, and SQL/PLSQL.
-  Specify the expected result and applicable rules for each task.
-- [ ] Start fresh sessions for each agent. Record the version, model, settings, and initial token count.
-  Separate global rules, project rules, and skill descriptions from content loaded on demand.
-- [ ] Run the tasks and record which rules loaded, which were followed, and whether each task passed.
-  Label estimates and record any unavailable measurements.
+- [ ] Capture a versioned reference and test installed content for all four agents on every change.
+- [ ] Enforce regression checks in both Git hooks, CI, and release builds.
+- [ ] Run ten repeatable tasks in fresh sessions and track loading, token use, adherence, and outcomes.
+- [ ] Publish trends, flag missing runs, and test that deliberate regressions block releases.
 
-**Done when:** The saved prompts, settings, and results support a repeatable comparison in section 4.
+**Done when:** The [acceptance tests](baseline-ci-plan.md#acceptance-tests) pass and section 4 can reuse the same checks.
 
 ## 2. Correct the existing rules and documentation
 
