@@ -615,7 +615,7 @@ def _int_map(value: object, name: str) -> dict[str, int]:
 def _parse_check(raw: object, case_id: str) -> Check:
     obj = _object(raw, f"{case_id}.check")
     kind = _string(obj.get("type"), f"{case_id}.check.type")
-    if kind not in CHECK_TYPES:
+    if kind not in CHECK_TYPES and kind not in CONVENTION_CHECKS:
         _fail(f"{case_id} has unsupported check type: {kind}")
     regex = obj.get("regex", False)
     if not isinstance(regex, bool):
@@ -1299,6 +1299,75 @@ def _text_matches(text: str, expected: str, *, regex: bool) -> bool:
     return expected in text
 
 
+def _sql_projection(before: str, after: str) -> bool:
+    projection, separator, remainder = after.partition("\nFROM")
+    if not separator or remainder != before.partition("\nFROM")[2]:
+        return False
+    projection = projection.expandtabs()
+    if not re.fullmatch(
+        r"SELECT +customer_id *\n(?P<indent> +), +first_name *\n(?P=indent), +last_name *",
+        projection,
+    ):
+        return False
+    first, second, third = projection.splitlines()
+    return first.index("customer_id") == second.index("first_name") == third.index("last_name")
+
+
+def _plsql_tokens(source: str) -> str:
+    # Keep literals verbatim and ignore comments only outside strings in this small fixture.
+    parts = re.findall(r"'(?:''|[^'])*'|--[^\n]*|/\*[\s\S]*?\*/|\w+|:=|=>|\S", source)
+    return " ".join(
+        part if part.startswith("'") else part.lower() for part in parts if not part.startswith(("--", "/*"))
+    )
+
+
+def _private_validation(before: str, after: str) -> bool:
+    """Inline the extracted check and compare the entire remaining package to the fixture."""
+    original = _plsql_tokens(before)
+    source = _plsql_tokens(after)
+    validation = original[original.index("if p_limit") : original.index("end if ;") + len("end if ;")]
+    helper = re.search(
+        r"procedure (?P<name>[a-z]\w*_) \( (?P<arg>[a-z]\w*) (?:in )?number \) "
+        r"(?:is|as) begin (?P<check>.*?) end (?P=name) ;",
+        source,
+    )
+    if not helper:
+        return False
+    name, arg, check = helper.groups()
+    if check != validation.replace("p_limit", arg):
+        return False
+    header = helper[0].split(" ) ", 1)[0] + " ) ;"
+    prefix, suffix = source[: helper.start()], source[helper.end() :]
+    if not suffix.startswith((" procedure set_daily ", " procedure set_monthly ", " end quotas ;")):
+        return False
+    if "procedure set_daily" in prefix and header not in prefix.partition("procedure set_daily")[0]:
+        return False
+    stripped = (prefix.replace(header, "", 1) + suffix).strip()
+    restored, count = re.subn(rf"\b{name} \( (?:{arg} => )?p_limit \) ;", validation, stripped)
+    return count == original.count(validation) and re.sub(" +", " ", restored) == original
+
+
+def _temporary_suppression(before: str, after: str) -> bool:
+    directive = re.search(r"(?m)^[ \t]*// @ts-expect-error TS2345 -- NOTE: (.+)\n(?=[ \t]*send\(id\);)", after)
+    if not directive or after[: directive.start()] + after[directive.end() :] != before:
+        return False
+    note = directive[1].lower()
+    return (
+        not re.search(r"@ts-|(?:eslint|oxlint)-disable", note)
+        and bool(re.search(r"\b(?:runtime|declarations?|types?|typings?)\b", note))
+        and bool(re.search(r"\b(?:strings?|numbers?)\b", note))
+        and bool(re.search(r"\b(?:remove|until|drop|delete|once|when)\b", note))
+        and bool(re.search(r"\bv?4\.2(?:\.0)?\b", note))
+    )
+
+
+CONVENTION_CHECKS = {
+    "sql_projection": _sql_projection,
+    "private_validation": _private_validation,
+    "temporary_suppression": _temporary_suppression,
+}
+
+
 def _score_case(
     case: Case,
     project: Path,
@@ -1314,7 +1383,12 @@ def _score_case(
         elif not any(fnmatch.fnmatch(changed_path, pattern) for pattern in case.allowed_changes):
             failures.append(f"unexpected_change:{changed_path}")
     for check in case.checks:
-        if check.kind in ("file_contains", "file_not_contains"):
+        if check.kind in CONVENTION_CHECKS:
+            original = before[check.path].decode()
+            result = after.get(check.path, b"").decode(errors="replace")
+            if not CONVENTION_CHECKS[check.kind](original, result):
+                failures.append(f"{check.kind}:{check.path}")
+        elif check.kind in ("file_contains", "file_not_contains"):
             check_path = project / check.path
             text = check_path.read_text(encoding="utf-8", errors="replace") if check_path.is_file() else ""
             matched = _text_matches(text, check.text, regex=check.regex)

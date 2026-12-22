@@ -1,0 +1,11 @@
+{
+  "id": "sql-leading-commas",
+  "description": "Extend a filtered customer projection",
+  "prompt": "In customers.sql add first_name and last_name after customer_id, in that order. Keep the table, filter and ordering unchanged. Change only the select list.",
+  "expected_rules": ["general-guidelines.md", "sql-plsql-rules.md"],
+  "allowed_changes": ["customers.sql"],
+  "forbidden_edits": [],
+  "checks": [
+    {"type": "sql_projection", "path": "customers.sql"}
+  ]
+}

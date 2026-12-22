@@ -19,10 +19,13 @@
       "lint-fix-preserve-policy",
       "mui-theme-tokens",
       "plsql-null-behavior",
+      "plsql-private-procedure",
       "react-derived-state",
+      "sql-leading-commas",
       "sql-left-join",
       "typescript-input",
       "typescript-modules",
+      "typescript-suppression",
       "unrelated-plain-edit"
     ],
     "startup_growth_percent": 5.0,

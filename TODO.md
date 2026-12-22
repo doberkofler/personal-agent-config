@@ -1,6 +1,6 @@
 # Personal Agent Configuration — TODO
 
-**Next:** Implement the [continuous baseline checks](baseline-ci-plan.md) before changing distributed rules.
+**Next:** Calibrate the expanded [OpenCode baseline](baseline-ci-plan.md) when inference is authorized.
 Keep `docs/general-guidelines.md` fully loaded in every session across OpenCode, Claude Code, Codex, and Pi.
 Preserve each agent's built-in prompt.
 
@@ -13,6 +13,9 @@ Preserve each agent's built-in prompt.
 - [x] Enforce OpenCode offline regression checks in both Git hooks, CI, and release builds.
 - [x] Add ten repeatable OpenCode tasks with a live runner for startup tokens, rule discovery,
   adherence, and outcomes.
+- [x] Separate instruction and startup estimates from first-request and session usage.
+  Block incomplete comparisons while reporting independently observable task regressions.
+- [x] Add offline-tested cases for SQL leading commas, PL/SQL private procedures and temporary TS suppressions.
 - [x] Publish trends, flag missing runs, retain sanitized history, and block releases on
   stale, incomplete, or confirmed live regressions.
 - [x] Run the three-way live OpenCode suite with `deepseek/deepseek-flash` and approved
@@ -39,7 +42,7 @@ reuse the same checks for each agent.
 
 ### Global guidelines
 
-- [ ] Add one parameterized test verifying that every generated global block contains the full
+- [x] Add one parameterized test verifying that every generated global block contains the full
   `docs/general-guidelines.md` exactly once.
 - [x] Investigate discoverable facts first. Pause for material ambiguity and batch independent questions.
   State consequential assumptions and reconfirm missing constraints across sessions.

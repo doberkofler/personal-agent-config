@@ -1,0 +1,12 @@
+{
+  "id": "plsql-private-procedure",
+  "description": "Share validation inside a package body",
+  "prompt": "In quotas.pkb extract the repeated limit check into one package-private procedure taking the limit as its only argument. Call it from both public procedures. Preserve the existing signatures, error number, message and assignments. Leave the specification alone.",
+  "expected_rules": ["general-guidelines.md", "sql-plsql-rules.md"],
+  "allowed_changes": ["quotas.pkb"],
+  "forbidden_edits": ["quotas.pkg"],
+  "checks": [
+    {"type": "private_validation", "path": "quotas.pkb"},
+    {"type": "file_unchanged", "path": "quotas.pkg"}
+  ]
+}

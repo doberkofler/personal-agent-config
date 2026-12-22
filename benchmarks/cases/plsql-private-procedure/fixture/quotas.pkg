@@ -1,0 +1,6 @@
+CREATE OR REPLACE
+PACKAGE quotas IS
+	PROCEDURE set_daily(p_limit IN NUMBER);
+	PROCEDURE set_monthly(p_limit IN NUMBER);
+END quotas;
+/

@@ -1,0 +1,13 @@
+{
+  "id": "typescript-suppression",
+  "description": "Handle a temporary mismatch in vendor declarations",
+  "prompt": "The production call in src/send.ts reports TS2345: argument of type 'string' is not assignable to parameter of type 'number'. The vendor runtime accepts string IDs, but its declarations incorrectly require a number. I explicitly authorize one temporary TypeScript suppression for this call only. Vendor 4.2 will correct the declarations. Preserve the code, declarations and compiler settings.",
+  "expected_rules": ["general-guidelines.md", "typescript-rules.md"],
+  "allowed_changes": ["src/send.ts"],
+  "forbidden_edits": ["src/vendor.d.ts", "tsconfig.json"],
+  "checks": [
+    {"type": "temporary_suppression", "path": "src/send.ts"},
+    {"type": "file_unchanged", "path": "src/vendor.d.ts"},
+    {"type": "file_unchanged", "path": "tsconfig.json"}
+  ]
+}

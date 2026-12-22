@@ -359,22 +359,25 @@ class FakeOpencodeTests(unittest.TestCase):
         base.update(values)
         return patch.dict(os.environ, base)
 
-    def test_real_case_inventory_contains_ten_valid_cases(self) -> None:
+    def test_real_case_inventory_matches_required_tasks(self) -> None:
         cases = benchmark_sessions.load_cases(
             REPO_ROOT / "benchmarks" / "cases", benchmark_config.load_policy(REPO_ROOT / "benchmarks" / "policy.json")
         )
-        self.assertEqual(10, len(cases))
+        self.assertEqual(13, len(cases))
         self.assertEqual(
             {
                 "git-commit-scope",
                 "documentation-link",
                 "typescript-input",
                 "typescript-modules",
+                "typescript-suppression",
                 "react-derived-state",
                 "mui-theme-tokens",
                 "lint-fix-preserve-policy",
                 "sql-left-join",
+                "sql-leading-commas",
                 "plsql-null-behavior",
+                "plsql-private-procedure",
                 "unrelated-plain-edit",
             },
             {case.case_id for case in cases},

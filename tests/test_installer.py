@@ -37,6 +37,32 @@ class InstallerTestCase(unittest.TestCase):
 
 
 class EmptyInstallationTests(InstallerTestCase):
+    def test_complete_general_guidelines_once_per_managed_block(self) -> None:
+        source = (harness.REPO_ROOT / "docs/general-guidelines.md").read_text(encoding="utf-8")
+        self.fx.set_doc("general-guidelines.md", source)
+        for agent in harness.RULE_PATHS:
+            path = self.fx.rules(agent)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("Personal preface\n", encoding="utf-8")
+        for install in ("first", "repeat"):
+            result = self.fx.run()
+            self.assertEqual(0, result.returncode, result.stderr)
+            for agent in harness.RULE_PATHS:
+                with self.subTest(agent=agent, install=install):
+                    path = self.fx.rules(agent)
+                    text = path.read_text(encoding="utf-8")
+                    self.assertEqual(1, text.count(BLOCK_BEGIN))
+                    self.assertEqual(1, text.count(BLOCK_END))
+                    prefix, _, rest = text.partition(BLOCK_BEGIN)
+                    block, _, suffix = rest.partition(BLOCK_END)
+                    self.assertEqual(1, block.count(source))
+                    self.assertIn("# Rules", block)
+                    self.assertEqual("Personal preface", prefix.strip())
+                    if install == "first":
+                        path.write_text(text + "Personal footer\n", encoding="utf-8")
+                    else:
+                        self.assertEqual("Personal footer", suffix.strip())
+
     def test_empty_installation_populates_every_target(self) -> None:
         result = self.fx.run()
         self.assertEqual(0, result.returncode, result.stderr)

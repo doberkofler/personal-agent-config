@@ -482,10 +482,10 @@ class OfflineBaselineTests(unittest.TestCase):
             )
         payload = json.loads(report.read_text(encoding="utf-8"))
         self.assertEqual("opencode", payload["agent"])
-        self.assertEqual(10, payload["live_cases"]["count"])
+        self.assertEqual(13, payload["live_cases"]["count"])
         self.assertEqual("deferred", payload["agents"]["claude-code"])
         markdown = rendered.read_text(encoding="utf-8")
-        self.assertIn("Live cases (10):", markdown)
+        self.assertIn("Live cases (13):", markdown)
         self.assertIn("plsql-null-behavior", markdown)
 
 

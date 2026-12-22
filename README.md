@@ -194,7 +194,7 @@ removing blocking categories, or weakening live thresholds requires the protecte
 `baseline-approval`. A candidate cannot raise a budget in the same change that exceeds the
 comparison revision's budget without that approval record.
 
-Live OpenCode measurements use ten repeatable cases in [`benchmarks/cases/`](benchmarks/cases/).
+Live OpenCode measurements use 13 repeatable cases in [`benchmarks/cases/`](benchmarks/cases/).
 `benchmarks/reference-revision.txt` pins the approved reference distribution to a full Git
 SHA. Each repetition creates fresh homes, synthetic Git projects, and private OpenCode servers
 for three variants under the same current model: **control** (no configuration), **reference**
@@ -221,6 +221,12 @@ Compaction, missing steps and mismatched snapshots block a pass. Known usage sti
 Older bucket estimates remain readable for usage reporting. Only the current method qualifies for reuse or release.
 The 5% threshold now applies to the whole startup estimate, including the built-in prompt and tool definitions.
 
+Three tasks test personal conventions without naming them in the task: SQL leading commas, PL/SQL private
+procedure naming and one explicitly authorized temporary TypeScript suppression.
+Their static checks compare the result with the fixture and can reject equivalent rewrites.
+They do not compile code or prove runtime behavior. Inspect each variant's passes out of three:
+a reference majority with a control minority suggests a useful distinction, subject to sampling noise.
+
 Live baseline setup:
 
 1. The default model is `deepseek/deepseek-flash`. Set the repository variable
@@ -241,7 +247,8 @@ Run live OpenCode benchmarks locally with provider credentials configured:
 ```
 
 The default suite is `quick`: one repetition of control, reference, and candidate per case
-(30 sessions). `--full` runs the three-repetition suite. Passing a case ID runs one repetition
+(39 sessions). `--full` runs the three-repetition suite (117 sessions before retries).
+Passing a case ID runs one repetition
 of that case (three sessions) without evaluation and writes `.baseline/live/evidence.json`.
 Only a fresh passing `--full` decision with mode `full` and the policy repetition count can
 qualify for release verification; quick results are never promoted.
