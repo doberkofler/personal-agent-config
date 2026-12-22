@@ -62,6 +62,10 @@ reuse the same checks for each agent.
 Maintain one source per standard. Load mandatory rules before the first edit.
 Use skills for optional expertise.
 
+- [x] [Compare OpenCode skills with initial instructions](benchmarks/opencode-skills-evaluation.md)
+  in isolated projects. Both local models missed mandatory guidance before some edits.
+- [ ] Check the full text visible to the model before the first edit to each file, including skill results.
+  Reject missing, late, duplicated or overridden standards. Keep unknown ordering incomplete.
 - [ ] Verify discovery, overrides, and size limits for each supported agent version.
 - [ ] Configure project-wide standards through OpenCode `instructions`, Claude Code `@` imports,
   and project `AGENTS.md` files for Codex and Pi.
