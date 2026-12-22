@@ -32,7 +32,7 @@ reuse the same checks for each agent.
   in both Boolean examples.
 - [x] Reconcile PL/SQL package headers and block comments with the general comment rules.
   Require `@return` only for functions.
-- [ ] Correct the OpenCode `instructions` claim in `PROVENANCE.md` using the supported version's loader.
+- [x] Correct the OpenCode `instructions` claim in `PROVENANCE.md` using the supported version's loader.
 - [ ] Verify which Codex files `project_doc_max_bytes` limits. Align the installer warning, tests, and docs.
 
 ## 3. Simplify the rules

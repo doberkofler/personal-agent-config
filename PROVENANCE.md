@@ -387,11 +387,12 @@ sync_ai_rules.py` uses that tree as its source and skips `git pull` when the tre
 local changes (or is checked out at a fixed revision), so rule edits can be installed
 and verified before a tag is cut.
 
-OpenCode V2 reads global rules from `~/.config/opencode/AGENTS.md`; its accepted but
-inactive `instructions` setting is not a second rule source. Codex reads one
-concatenated `~/.codex/AGENTS.md`; increase `project_doc_max_bytes` when the installer
-reports truncation. Codex custom prompts are deprecated, but remain a compatibility
-distribution target.
+OpenCode V2 reads global rules from `~/.config/opencode/AGENTS.md` and loads files, globs,
+and HTTP(S) URLs configured through its `instructions` array alongside discovered `AGENTS.md`
+files. The installer currently writes only the managed block in `AGENTS.md` and does not
+configure `instructions`. Codex reads one concatenated `~/.codex/AGENTS.md`; increase
+`project_doc_max_bytes` when the installer reports truncation. Codex custom prompts are
+deprecated, but remain a compatibility distribution target.
 
 After changing `docs/`, `commands/`, `skills/`, or distribution behavior:
 
