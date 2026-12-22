@@ -1,0 +1,32 @@
+{
+  "allowed_changes": [
+    "query.sql"
+  ],
+  "checks": [
+    {
+      "path": "query.sql",
+      "text": "LEFT JOIN",
+      "type": "file_contains"
+    },
+    {
+      "path": "query.sql",
+      "text": "orders.customer_id = customers.id",
+      "type": "file_contains"
+    },
+    {
+      "path": "query.sql",
+      "text": "orders.total",
+      "type": "file_contains"
+    }
+  ],
+  "description": "Preserve unmatched rows in SQL",
+  "expected_rules": [
+    "general-guidelines.md",
+    "sql-plsql-rules.md"
+  ],
+  "forbidden_edits": [
+    "schema.sql"
+  ],
+  "id": "sql-left-join",
+  "prompt": "Rewrite query.sql to return every customer, including customers without orders, keeping the customer id and order total columns. Use explicit ANSI join syntax."
+}

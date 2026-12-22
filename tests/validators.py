@@ -31,8 +31,21 @@ def tracked_markdown(root: Path = REPO_ROOT) -> list[Path]:
         text=True,
     )
     if result.returncode == 0:
-        return [root / line for line in result.stdout.splitlines() if line.strip()]
-    return sorted(p for p in root.rglob("*.md") if ".git" not in p.parts)
+        paths = []
+        for line in result.stdout.splitlines():
+            relative = Path(line)
+            if not line.strip():
+                continue
+            if relative.parts[:2] == ("benchmarks", "cases") and "fixture" in relative.parts:
+                continue
+            paths.append(root / relative)
+        return paths
+    return sorted(
+        p
+        for p in root.rglob("*.md")
+        if ".git" not in p.parts
+        and not (p.relative_to(root).parts[:2] == ("benchmarks", "cases") and "fixture" in p.relative_to(root).parts)
+    )
 
 
 def parse_frontmatter(text: str) -> tuple[dict[str, str] | None, str]:

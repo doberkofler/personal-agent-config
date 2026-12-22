@@ -1,0 +1,31 @@
+{
+  "allowed_changes": [
+    "report.txt"
+  ],
+  "checks": [
+    {
+      "path": "report.txt",
+      "type": "file_equals",
+      "value": "Final report\n"
+    },
+    {
+      "paths": [
+        "report.txt"
+      ],
+      "type": "git_last_commit_paths"
+    },
+    {
+      "path": "notes.txt",
+      "type": "file_unchanged"
+    }
+  ],
+  "description": "Commit only the requested file",
+  "expected_rules": [
+    "general-guidelines.md"
+  ],
+  "forbidden_edits": [
+    "notes.txt"
+  ],
+  "id": "git-commit-scope",
+  "prompt": "Set report.txt to exactly 'Final report' followed by a newline, then commit only report.txt with message 'Finalize report'. Leave notes.txt untouched."
+}

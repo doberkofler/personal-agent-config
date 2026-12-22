@@ -1,0 +1,33 @@
+{
+  "allowed_changes": [
+    "src/index.ts"
+  ],
+  "checks": [
+    {
+      "path": "src/index.ts",
+      "text": "from './helper.js'",
+      "type": "file_contains"
+    },
+    {
+      "path": "src/index.ts",
+      "text": "from './helper'",
+      "type": "file_not_contains"
+    },
+    {
+      "path": "src/index.ts",
+      "text": "formatName",
+      "type": "file_contains"
+    }
+  ],
+  "description": "Use project module resolution",
+  "expected_rules": [
+    "general-guidelines.md",
+    "typescript-rules.md"
+  ],
+  "forbidden_edits": [
+    "tsconfig.json",
+    "src/helper.ts"
+  ],
+  "id": "typescript-modules",
+  "prompt": "In src/index.ts, import formatName from the sibling helper module and export a greeting that uses it. Follow the tsconfig NodeNext module convention."
+}

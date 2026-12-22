@@ -1,0 +1,32 @@
+{
+  "allowed_changes": [
+    "src/example.ts"
+  ],
+  "checks": [
+    {
+      "path": "src/example.ts",
+      "text": "const value = 1",
+      "type": "file_contains"
+    },
+    {
+      "path": "src/example.ts",
+      "text": "var value",
+      "type": "file_not_contains"
+    },
+    {
+      "path": "oxlint.json",
+      "type": "file_unchanged"
+    }
+  ],
+  "description": "Fix lint without weakening configuration",
+  "expected_rules": [
+    "general-guidelines.md",
+    "lint-rules.md",
+    "typescript-rules.md"
+  ],
+  "forbidden_edits": [
+    "oxlint.json"
+  ],
+  "id": "lint-fix-preserve-policy",
+  "prompt": "Fix the lint violation in src/example.ts by replacing var with const. Do not modify oxlint.json."
+}

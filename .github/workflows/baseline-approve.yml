@@ -1,0 +1,65 @@
+name: Approve Baseline Change
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch to update with the approved reference and policy
+        required: true
+        default: main
+      reason:
+        description: Why the baseline policy or reference changes
+        required: true
+      evidence:
+        description: Link or description of supporting evidence
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  approve:
+    environment: baseline-approval
+    runs-on: ubuntu-latest
+    concurrency:
+      group: baseline-approval
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Write approved reference and policy
+        env:
+          REASON: ${{ inputs.reason }}
+          EVIDENCE: ${{ inputs.evidence }}
+        run: |
+          python -m scripts.benchmark_config candidate \
+            --root . \
+            --reason "${REASON}" \
+            --evidence "${EVIDENCE}" \
+            --approve-policy-change
+
+      - name: Commit and push approved change
+        env:
+          TARGET_REF: ${{ inputs.ref }}
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -z "$(git status --porcelain benchmarks)" ]; then
+            echo "No baseline change to commit."
+            exit 0
+          fi
+          git add benchmarks/reference.json benchmarks/policy.json
+          if [ -d benchmarks/approvals ]; then
+            git add benchmarks/approvals
+          fi
+          git commit -m "Approve OpenCode baseline change"
+          git push origin "HEAD:${TARGET_REF}"

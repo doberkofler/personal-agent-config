@@ -23,8 +23,13 @@ ignore = [
 "sync_ai_rules.py" = ["T201"]
 # Preserve the published command's hyphenated filename.
 "scripts/build-release-artifacts.py" = ["N999", "T201"]
-"scripts/verify_python.py" = ["T201"]
+"scripts/verify.py" = ["T201"]
 "scripts/run_tests.py" = ["T201"]
+# Baseline commands render reports and orchestrate multi-option workflows.
+"scripts/benchmark_config.py" = ["PLR0913", "T201"]
+# Live orchestration has linear workflow and telemetry branches; complexity metrics are advisory.
+"scripts/benchmark_sessions.py" = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "T201"]
+"scripts/benchmark_history.py" = ["PLR0913", "T201"]
 # unittest names describe cases, and assertions use TestCase methods.
 "tests/test_*.py" = ["D101", "D102", "PT009"]
 

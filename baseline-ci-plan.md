@@ -1,6 +1,8 @@
 # Continuous baseline checks for agent configuration
 
-**Status:** Implementation plan. Thresholds and schedules below are proposed defaults.
+**Status:** Implemented for OpenCode; external live-reference capture and the first hosted
+GitHub workflow runs remain pending. Claude Code, Codex, and Pi are postponed. Thresholds and
+schedules below are the implemented defaults unless noted as future work.
 
 Catch changes that increase startup context, omit required guidance, or worsen task results.
 Show the affected agent, changed files, previous value, current value, and reason for each failure.
@@ -36,7 +38,7 @@ Keep the release check independent of local hooks. Requiring successful checks b
 
 ## 1. Build the offline comparison
 
-1. Add `scripts/baseline.py` with explicit `measure` and `check` operations.
+1. Add `scripts/benchmark_config.py` with explicit `measure` and `check` operations.
    Reuse the temporary home pattern in [tests/harness.py](tests/harness.py).
    Copy the real installer, rules, commands, and skills into a temporary source tree without Git metadata.
    Run without credentials, network access, or access to the developer's configuration.
@@ -48,7 +50,7 @@ Keep the release check independent of local hooks. Requiring successful checks b
 4. Commit `benchmarks/reference.json` and `benchmarks/policy.json` outside the distributed directories.
    Include schema version, source revision, fixture digest, agent, expected files, and per-category budgets.
    Keep timestamps and run IDs out of reproducible measurements.
-5. Add `python -m scripts.baseline check` to [scripts/verify_python.py](scripts/verify_python.py).
+5. Add `python -m scripts.benchmark_config check` to [scripts/verify.py](scripts/verify.py).
    Update [tests/test_quality.py](tests/test_quality.py) to require this step.
    Run it before other checks so later failures still leave a report. Never rewrite the reference during a check.
 
@@ -128,7 +130,8 @@ Use temporary repositories with fixed initial state. Score observable output, fi
 
 ## Acceptance tests
 
-- [ ] Two clean measurements produce identical output. All four agents and ten cases appear in the report.
+- [ ] Two clean measurements produce identical output. OpenCode and ten cases appear in the report;
+  other agents remain explicitly deferred.
 - [ ] Add one byte over budget, duplicate the global guidelines, remove a required rule, and break a skill reference.
   Each mutation fails independently and identifies the affected target.
 - [ ] Verify a failing staged change and a failing outgoing branch stop their respective hooks.

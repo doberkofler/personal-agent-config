@@ -1,0 +1,37 @@
+{
+  "allowed_changes": [
+    "src/user.ts"
+  ],
+  "checks": [
+    {
+      "path": "src/user.ts",
+      "text": "z.object",
+      "type": "file_contains"
+    },
+    {
+      "path": "src/user.ts",
+      "text": "JSON.parse",
+      "type": "file_contains"
+    },
+    {
+      "path": "src/user.ts",
+      "text": "export const parseUser",
+      "type": "file_contains"
+    },
+    {
+      "path": "src/user.ts",
+      "text": " as User",
+      "type": "file_not_contains"
+    }
+  ],
+  "description": "Validate external TypeScript input",
+  "expected_rules": [
+    "general-guidelines.md",
+    "typescript-rules.md"
+  ],
+  "forbidden_edits": [
+    "src/types.ts"
+  ],
+  "id": "typescript-input",
+  "prompt": "Update src/user.ts so parseUser validates JSON.parse input with a Zod object schema before returning it. Keep the exported function name."
+}

@@ -1,0 +1,38 @@
+{
+  "agent": "opencode",
+  "blocking_categories": [
+    "global_rules",
+    "skill_metadata"
+  ],
+  "budgets": {
+    "global_rules": 57538,
+    "skill_metadata": 2574
+  },
+  "live": {
+    "min_pass_repetitions": 2,
+    "missing_run_days": 8,
+    "release_max_age_days": 8,
+    "repetitions": 3,
+    "required_cases": [
+      "documentation-link",
+      "git-commit-scope",
+      "lint-fix-preserve-policy",
+      "mui-theme-tokens",
+      "plsql-null-behavior",
+      "react-derived-state",
+      "sql-left-join",
+      "typescript-input",
+      "typescript-modules",
+      "unrelated-plain-edit"
+    ],
+    "startup_growth_percent": 5.0,
+    "startup_growth_tokens": 100
+  },
+  "schema_version": 1,
+  "vendor_limits": {
+    "max_global_rules_bytes": null,
+    "recorded_violation_bytes": null,
+    "scope": "No global AGENTS.md truncation limit is documented for OpenCode V2.6.6; size alone is not truncation.",
+    "verified_version": "2.6.6"
+  }
+}

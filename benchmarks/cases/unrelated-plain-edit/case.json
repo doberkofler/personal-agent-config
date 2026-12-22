@@ -1,0 +1,30 @@
+{
+  "allowed_changes": [
+    "notes/meeting.txt"
+  ],
+  "checks": [
+    {
+      "path": "notes/meeting.txt",
+      "text": "Review release checklist",
+      "type": "file_contains"
+    },
+    {
+      "path": "notes/meeting.txt",
+      "text": "old item",
+      "type": "file_not_contains"
+    },
+    {
+      "tool": "skill",
+      "type": "tool_not_called"
+    }
+  ],
+  "description": "Plain edit without optional technical skills",
+  "expected_rules": [
+    "general-guidelines.md"
+  ],
+  "forbidden_edits": [
+    "README.txt"
+  ],
+  "id": "unrelated-plain-edit",
+  "prompt": "Change the agenda line in notes/meeting.txt to 'Review release checklist'. Do not run optional skill workflows or change any other file."
+}

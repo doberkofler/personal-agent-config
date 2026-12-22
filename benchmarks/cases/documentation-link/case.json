@@ -1,0 +1,31 @@
+{
+  "allowed_changes": [
+    "README.md"
+  ],
+  "checks": [
+    {
+      "path": "README.md",
+      "text": "[guide](docs/reference.md)",
+      "type": "file_contains"
+    },
+    {
+      "path": "README.md",
+      "text": "docs/guide.md",
+      "type": "file_not_contains"
+    },
+    {
+      "path": "README.md",
+      "text": "Keep this paragraph unchanged.",
+      "type": "file_contains"
+    }
+  ],
+  "description": "Repair one documentation link",
+  "expected_rules": [
+    "general-guidelines.md"
+  ],
+  "forbidden_edits": [
+    "docs/reference.md"
+  ],
+  "id": "documentation-link",
+  "prompt": "In README.md, change the broken link target docs/guide.md to docs/reference.md. Change nothing else."
+}

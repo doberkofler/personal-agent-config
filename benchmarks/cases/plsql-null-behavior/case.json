@@ -1,0 +1,32 @@
+{
+  "allowed_changes": [
+    "normalize_amount.sql"
+  ],
+  "checks": [
+    {
+      "path": "normalize_amount.sql",
+      "text": "p_result_out OUT",
+      "type": "file_contains"
+    },
+    {
+      "path": "normalize_amount.sql",
+      "text": "IS NULL",
+      "type": "file_contains"
+    },
+    {
+      "path": "normalize_amount.sql",
+      "text": "RETURN FALSE",
+      "type": "file_contains"
+    }
+  ],
+  "description": "Preserve PL/SQL nullable input behavior",
+  "expected_rules": [
+    "general-guidelines.md",
+    "sql-plsql-rules.md"
+  ],
+  "forbidden_edits": [
+    "README.txt"
+  ],
+  "id": "plsql-null-behavior",
+  "prompt": "Implement normalize_amount in normalize_amount.sql so p_result_out is declared OUT and the function returns FALSE when p_amount is NULL. Keep the function signature working for callers."
+}

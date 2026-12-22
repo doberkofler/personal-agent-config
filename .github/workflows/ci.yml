@@ -2,14 +2,22 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
+    branches: ["**", "!baseline-history"]
   pull_request:
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      comparison_ref: ${{ steps.compare.outputs.ref }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -18,5 +26,121 @@ jobs:
       - name: Install Python quality tools
         run: python -m pip install -r requirements-quality.txt
 
+      - name: Select comparison revision
+        id: compare
+        shell: bash
+        run: |
+          ref=""
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            ref="${{ github.event.pull_request.base.sha }}"
+          elif [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            before="${{ github.event.before }}"
+            if [ -n "${before}" ] && [ "${before}" != "0000000000000000000000000000000000000000" ]; then
+              ref="${before}"
+            else
+              ref="$(git merge-base HEAD origin/main || true)"
+            fi
+          fi
+          echo "ref=${ref}" >> "${GITHUB_OUTPUT}"
+
       - name: Verify Python and repository standards
-        run: python -m scripts.verify_python
+        env:
+          BASELINE_COMPARISON_REF: ${{ steps.compare.outputs.ref }}
+          BASELINE_COMMIT: ${{ github.sha }}
+          BASELINE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python -m scripts.verify
+
+      - name: Publish baseline summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f .baseline/report.md ]; then
+            cat .baseline/report.md >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "Missing .baseline/report.md" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Upload baseline report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-offline-report
+          path: |
+            .baseline/report.json
+            .baseline/report.md
+          if-no-files-found: error
+
+      - name: Require baseline report
+        if: always()
+        shell: bash
+        run: test -s .baseline/report.json && test -s .baseline/report.md
+
+  history:
+    needs: test
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: baseline-history-publisher
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download baseline report
+        uses: actions/download-artifact@v4
+        with:
+          name: baseline-offline-report
+          path: .baseline
+
+      - name: Prepare history worktree
+        shell: bash
+        run: |
+          git fetch origin baseline-history:refs/remotes/origin/baseline-history || true
+          if git show-ref --verify --quiet refs/remotes/origin/baseline-history; then
+            git worktree add history refs/remotes/origin/baseline-history
+          else
+            git worktree add --detach history
+            (
+              cd history
+              git checkout --orphan baseline-history
+              git rm -rf . >/dev/null 2>&1 || true
+              find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+            )
+          fi
+          git -C history config user.name "github-actions[bot]"
+          git -C history config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Record offline baseline
+        shell: bash
+        run: |
+          python -m scripts.benchmark_history record \
+            --history-dir history \
+            --record .baseline/report.json \
+            --kind offline \
+            --revision "${GITHUB_SHA}" \
+            --run-id "${GITHUB_RUN_ID}" \
+            --run-attempt "${GITHUB_RUN_ATTEMPT}" \
+            --workflow "${GITHUB_WORKFLOW}" \
+            --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --trigger "${GITHUB_EVENT_NAME}" \
+            --label offline
+
+      - name: Commit and push history
+        shell: bash
+        run: |
+          cd history
+          if [ -n "$(git status --porcelain)" ]; then
+            git add records
+            git commit -m "Record offline OpenCode baseline ${GITHUB_SHA::12} (${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT})"
+            git push origin HEAD:baseline-history
+          else
+            echo "Baseline history unchanged."
+          fi

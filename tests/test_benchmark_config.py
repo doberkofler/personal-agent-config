@@ -1,0 +1,433 @@
+"""Tests for the offline OpenCode baseline measurement and regression checks."""
+
+from __future__ import annotations
+
+import copy
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
+from pathlib import Path
+from typing import cast, override
+
+from scripts import benchmark_config
+from tests.harness import REPO_ROOT
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+class BaselineFixture:
+    """Small source tree that exercises the real installer offline."""
+
+    def __init__(self, root: Path) -> None:
+        """Create the miniature distribution fixture."""
+        self.root = root
+        shutil.copy2(REPO_ROOT / "sync_ai_rules.py", root / "sync_ai_rules.py")
+        _write(root / "docs" / "general-guidelines.md", "General:\n- rule one\n")
+        _write(root / "docs" / "other.md", "Other:\n- rule two\n")
+        _write(root / "commands" / "cmd.md", "---\ndescription: C.\nagent: plan\n---\nbody\n")
+        _write(
+            root / "skills" / "alpha" / "SKILL.md",
+            "---\nname: alpha\ndescription: Alpha skill.\n---\nSee [guide](GUIDE.md).\n",
+        )
+        _write(root / "skills" / "alpha" / "GUIDE.md", "# Guide\n")
+        _write(root / "benchmarks" / "cases" / "case-one" / "case.json", "{}\n")
+
+    def candidate(self, *, allow: bool = False) -> tuple[benchmark_config.Reference, benchmark_config.Policy]:
+        return benchmark_config.candidate(
+            self.root,
+            reason="test candidate",
+            evidence="unit test evidence",
+            allow_policy_change=allow,
+        )
+
+
+def _mapping(value: object) -> dict[str, object]:
+    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
+        raise TypeError
+    return cast("dict[str, object]", value)
+
+
+def _git(root: Path, *args: str) -> str:
+    result = subprocess.run(  # noqa: S603 - Fixed Git test operations in a temporary repository.
+        [  # noqa: S607 - Use the checkout's Git on PATH.
+            "git",
+            "-c",
+            "user.name=Baseline",
+            "-c",
+            "user.email=baseline@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            *args,
+        ],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+class OfflineBaselineTests(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.fx = BaselineFixture(self.root)
+
+    def test_measure_is_deterministic_and_inventories_expected_content(self) -> None:
+        first = benchmark_config.measure(self.root)
+        second = benchmark_config.measure(self.root)
+
+        self.assertEqual(first.to_obj(), second.to_obj())
+        self.assertEqual("unknown", first.source_revision)
+        self.assertEqual(64, len(first.fixture_digest))
+        expected_global = (
+            f"{benchmark_config.BLOCK_BEGIN}\nGeneral:\n- rule one\n\nOther:\n- rule two\n"
+            f"{benchmark_config.BLOCK_END}\n"
+        ).encode()
+        self.assertEqual(first.categories["global_rules"].size, len(expected_global))
+        self.assertEqual(first.categories["project_rules"].size, 0)
+        self.assertEqual(first.categories["project_rules"].kind, "not_distributed")
+        self.assertEqual(first.categories["skill_metadata"].size, len(b"alpha\nAlpha skill.\n"))
+        self.assertTrue(first.checks.global_rules_complete)
+        self.assertEqual(1, first.checks.general_guidelines_copies)
+        self.assertTrue(first.checks.repeat_install_identical)
+        self.assertTrue(first.checks.user_content_preserved)
+        self.assertEqual((), first.checks.broken_references)
+        rendered = first.to_obj()
+        startup = rendered.get("observed_startup")
+        self.assertIsInstance(startup, dict)
+        if isinstance(startup, dict):
+            self.assertEqual("unavailable", startup["status"])
+
+    def test_cli_measure_candidate_and_check_reports(self) -> None:
+        output = self.root / "measure.json"
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(0, benchmark_config.main(["measure", "--root", str(self.root), "--output", str(output)]))
+        self.assertTrue(output.is_file())
+        report_json = self.root / ".baseline" / "report.json"
+        report_md = self.root / ".baseline" / "report.md"
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                1,
+                benchmark_config.main(
+                    [
+                        "check",
+                        "--root",
+                        str(self.root),
+                        "--report-json",
+                        str(report_json),
+                        "--report-markdown",
+                        str(report_md),
+                    ]
+                ),
+            )
+        self.assertIn("baseline_invalid", report_json.read_text(encoding="utf-8"))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                0,
+                benchmark_config.main(
+                    ["candidate", "--root", str(self.root), "--reason", "why", "--evidence", "proof"]
+                ),
+            )
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                0,
+                benchmark_config.main(
+                    [
+                        "check",
+                        "--root",
+                        str(self.root),
+                        "--measurement",
+                        str(output),
+                        "--report-json",
+                        str(report_json),
+                        "--report-markdown",
+                        str(report_md),
+                    ]
+                ),
+            )
+        self.assertIn("PASSED", report_md.read_text(encoding="utf-8"))
+        self.assertEqual("passed", json.loads(report_json.read_text(encoding="utf-8"))["status"])
+
+    def test_candidate_requires_reason_and_rejects_invalid_source(self) -> None:
+        with self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_config.candidate(self.root, reason=" ", evidence="proof")
+        shutil.rmtree(self.root / "docs")
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                1,
+                benchmark_config.main(
+                    ["candidate", "--root", str(self.root), "--reason", "why", "--evidence", "proof"]
+                ),
+            )
+
+    def test_budget_growth_and_changed_file_are_reported(self) -> None:
+        self.fx.candidate()
+        (self.root / "docs" / "other.md").write_text("Other:\n- rule two expanded\n", encoding="utf-8")
+        report = self.root / "report.json"
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                1, benchmark_config.main(["check", "--root", str(self.root), "--report-json", str(report)])
+            )
+        payload = json.loads(report.read_text(encoding="utf-8"))
+        codes = {item["code"] for item in payload["violations"]}
+        self.assertIn("budget_exceeded", codes)
+        delta = payload["deltas"]["global_rules"]
+        self.assertGreater(delta["bytes_delta"], 0)
+        self.assertIn(".config/opencode/AGENTS.md", delta["changed"])
+
+    def test_duplicate_general_guidelines_and_missing_general_guidelines_fail(self) -> None:
+        self.fx.candidate()
+        general = (self.root / "docs" / "general-guidelines.md").read_text(encoding="utf-8")
+        (self.root / "docs" / "other.md").write_text("Other:\n" + general + general, encoding="utf-8")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(1, benchmark_config.check(self.root))
+        measurement = benchmark_config.measure(self.root)
+        self.assertGreaterEqual(measurement.checks.general_guidelines_copies, 2)
+
+        (self.root / "docs" / "general-guidelines.md").unlink()
+        measurement = benchmark_config.measure(self.root)
+        self.assertFalse(measurement.checks.global_rules_complete)
+        self.assertEqual(0, measurement.checks.general_guidelines_copies)
+
+    def test_broken_skill_reference_fails(self) -> None:
+        self.fx.candidate()
+        guide = self.root / "skills" / "alpha" / "GUIDE.md"
+        guide.write_text("# Guide\n\n[missing](NOPE.md)\n", encoding="utf-8")
+        measurement = benchmark_config.measure(self.root)
+        self.assertTrue(any("NOPE.md" in entry for entry in measurement.checks.broken_references))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(1, benchmark_config.check(self.root))
+
+    def test_candidate_policy_change_requires_explicit_approval(self) -> None:
+        _, old_policy = self.fx.candidate()
+        (self.root / "docs" / "other.md").write_text("Other:\n- much longer rule two\n", encoding="utf-8")
+        with self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
+            self.fx.candidate()
+        _, new_policy = self.fx.candidate(allow=True)
+        self.assertGreater(new_policy.budgets["global_rules"], old_policy.budgets["global_rules"])
+        approval = benchmark_config.approval_path(self.root / "benchmarks" / "approvals", new_policy)
+        self.assertTrue(approval.is_file())
+
+    def test_comparison_policy_blocks_budget_raise_without_approval(self) -> None:
+        _git(self.root, "init", "-q", "-b", "main")
+        _git(self.root, "add", "sync_ai_rules.py", "docs", "commands", "skills", "benchmarks")
+        _git(self.root, "commit", "-q", "-m", "before baseline")
+        self.fx.candidate()
+        _git(self.root, "add", "benchmarks")
+        _git(self.root, "commit", "-q", "-m", "baseline")
+        base = _git(self.root, "rev-parse", "HEAD")
+        (self.root / "docs" / "other.md").write_text("Other:\n- longer rule two\n", encoding="utf-8")
+        _, new_policy = self.fx.candidate(allow=True)
+        approval = benchmark_config.approval_path(self.root / "benchmarks" / "approvals", new_policy)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(0, benchmark_config.check(self.root, comparison_ref=base, commit="current"))
+        approval.unlink()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(1, benchmark_config.check(self.root, comparison_ref=base, commit="current"))
+        violations, _, _ = benchmark_config.evaluate(
+            benchmark_config.measure(self.root),
+            benchmark_config.load_reference(self.root / "benchmarks" / "reference.json"),
+            new_policy,
+            base_policy=benchmark_config.load_policy(self.root / "benchmarks" / "policy.json"),
+        )
+        self.assertTrue(violations)
+
+    def test_comparison_bootstrap_and_unavailable_fail_closed(self) -> None:
+        _git(self.root, "init", "-q", "-b", "main")
+        _git(self.root, "add", "sync_ai_rules.py", "docs", "commands", "skills", "benchmarks")
+        _git(self.root, "commit", "-q", "-m", "source")
+        base = _git(self.root, "rev-parse", "HEAD")
+        self.fx.candidate()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(0, benchmark_config.check(self.root, comparison_ref=base, commit="bootstrap"))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(1, benchmark_config.check(self.root, comparison_ref="does-not-exist"))
+        _git(self.root, "add", "benchmarks")
+        _git(self.root, "commit", "-q", "-m", "baseline")
+        baseline_file = self.root / "benchmarks" / "reference.json"
+        baseline_file.write_text("{}\n", encoding="utf-8")
+        _git(self.root, "add", "benchmarks")
+        _git(self.root, "commit", "-q", "-m", "broken reference")
+        broken_base = _git(self.root, "rev-parse", "HEAD")
+        self.fx.candidate()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(1, benchmark_config.check(self.root, comparison_ref=broken_base))
+
+    def test_parse_measurement_rejects_incomplete_shapes(self) -> None:
+        self.fx.candidate()
+        obj = benchmark_config.measure(self.root).to_obj()
+        benchmark_config.parse_measurement(obj)
+        mutations: list[tuple[str, object]] = [
+            ("schema_version", 2),
+            ("agent", "claude"),
+            ("observed_startup", {"status": "available", "reason": "x"}),
+            ("checks", []),
+            ("categories", {}),
+            ("fixture_digest", "short"),
+        ]
+        for key, value in mutations:
+            changed = copy.deepcopy(obj)
+            changed[key] = value
+            with self.subTest(key=key), self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
+                benchmark_config.parse_measurement(changed)
+        changed = copy.deepcopy(obj)
+        _mapping(_mapping(changed["categories"])["global_rules"])["bytes"] = 999
+        with self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_config.parse_measurement(changed)
+        changed = copy.deepcopy(obj)
+        files = _mapping(_mapping(changed["categories"])["global_rules"])["files"]
+        if not isinstance(files, list) or not isinstance(files[0], dict):
+            raise TypeError
+        files[0]["sha256"] = "bad"
+        with self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_config.parse_measurement(changed)
+        changed = copy.deepcopy(obj)
+        _mapping(changed["checks"])["missing_files"] = ["x", 1]
+        with self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_config.parse_measurement(changed)
+
+    def test_invalid_saved_measurement_writes_failure_report(self) -> None:
+        self.fx.candidate()
+        bad = self.root / "bad.json"
+        bad.write_text('{"schema_version": 2}\n', encoding="utf-8")
+        report = self.root / "report.json"
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                1,
+                benchmark_config.main(
+                    ["check", "--root", str(self.root), "--measurement", str(bad), "--report-json", str(report)]
+                ),
+            )
+        self.assertIn("measurement_invalid", report.read_text(encoding="utf-8"))
+        bad.write_text("not json", encoding="utf-8")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(1, benchmark_config.main(["check", "--root", str(self.root), "--measurement", str(bad)]))
+
+    def test_policy_and_reference_validation_errors_are_reported(self) -> None:
+        _, policy = self.fx.candidate()
+        reference = benchmark_config.load_reference(self.root / "benchmarks" / "reference.json")
+        policy_obj = policy.to_obj()
+        mutations: list[tuple[str, object]] = [
+            ("agent", "claude"),
+            ("blocking_categories", ["global_rules", "bad"]),
+            ("budgets", {}),
+            ("vendor_limits", {"verified_version": "x", "max_global_rules_bytes": "bad"}),
+            ("live", {"repetitions": 0}),
+        ]
+        for key, value in mutations:
+            changed = copy.deepcopy(policy_obj)
+            changed[key] = value
+            with self.subTest(policy_key=key), self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
+                benchmark_config.parse_policy(changed)
+        ref_obj = reference.to_obj()
+        ref_obj["expected_files"] = []
+        with self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_config.parse_reference(ref_obj)
+        ref_obj = reference.to_obj()
+        ref_obj["schema_version"] = 9
+        with self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_config.parse_reference(ref_obj)
+        (self.root / "benchmarks" / "policy.json").write_text("[]\n", encoding="utf-8")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(1, benchmark_config.check(self.root))
+
+    def test_policy_weakening_detection_covers_live_and_vendor_limits(self) -> None:
+        _, policy = self.fx.candidate()
+        weaker = replace(
+            policy,
+            vendor_limits=replace(policy.vendor_limits, max_global_rules_bytes=10),
+        )
+        self.assertEqual([], benchmark_config.policy_weakenings(policy, weaker))
+        self.assertTrue(benchmark_config.policy_weakenings(weaker, policy))
+        live = replace(
+            policy.live,
+            repetitions=policy.live.repetitions - 1,
+            startup_growth_percent=policy.live.startup_growth_percent + 1,
+            startup_growth_tokens=policy.live.startup_growth_tokens + 1,
+            min_pass_repetitions=1,
+            release_max_age_days=policy.live.release_max_age_days + 1,
+            missing_run_days=policy.live.missing_run_days + 1,
+            required_cases=(),
+        )
+        budgets = {name: value + 1 for name, value in policy.budgets.items()}
+        changes = benchmark_config.policy_weakenings(
+            policy, replace(policy, live=live, budgets=budgets, blocking_categories=("global_rules",))
+        )
+        joined = "\n".join(changes)
+        for marker in (
+            "blocking categories removed",
+            "budget increased",
+            "live threshold weakened",
+            "required live cases removed",
+        ):
+            self.assertIn(marker, joined)
+
+    def test_vendor_limits_and_check_errors(self) -> None:
+        _, policy = self.fx.candidate()
+        measurement = benchmark_config.measure(self.root)
+        size = measurement.categories["global_rules"].size
+        reference = benchmark_config.load_reference(self.root / "benchmarks" / "reference.json")
+        policy = replace(
+            policy,
+            blocking_categories=("global_rules",),
+            budgets={"global_rules": policy.budgets["global_rules"]},
+            vendor_limits=replace(
+                policy.vendor_limits,
+                max_global_rules_bytes=size - 1,
+                recorded_violation_bytes=None,
+            ),
+        )
+        violations, _, _ = benchmark_config.evaluate(measurement, reference, policy)
+        self.assertIn("vendor_limit_exceeded", {item["code"] for item in violations})
+        worsened = replace(policy, vendor_limits=replace(policy.vendor_limits, recorded_violation_bytes=size - 1))
+        violations, _, _ = benchmark_config.evaluate(measurement, reference, worsened)
+        self.assertIn("vendor_limit_worsened", {item["code"] for item in violations})
+        recorded = replace(policy, vendor_limits=replace(policy.vendor_limits, recorded_violation_bytes=size))
+        violations, _, _ = benchmark_config.evaluate(measurement, reference, recorded)
+        self.assertNotIn("vendor_limit_worsened", {item["code"] for item in violations})
+        bad_checks = replace(
+            measurement,
+            checks=replace(
+                measurement.checks,
+                general_guidelines_copies=2,
+                global_rules_complete=False,
+                missing_files=("missing",),
+                unexpected_files=("extra",),
+                changed_files=("changed",),
+                broken_references=("broken",),
+                repeat_install_identical=False,
+                user_content_preserved=False,
+            ),
+        )
+        violations, _, _ = benchmark_config.evaluate(bad_checks, reference, policy)
+        codes = {item["code"] for item in violations}
+        self.assertIn("measurement_invalid", codes)
+        self.assertTrue(benchmark_config.approval_present(self.root / "none", policy) is False)
+        with self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_config.parse_measurement(
+                benchmark_config.measure(self.root).to_obj() | {"observed_startup": {"status": "unavailable"}}
+            )
+        with self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_config.load_policy(self.root / "missing.json")
+        with self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_config.load_reference(self.root / "missing.json")
+
+    def test_real_repository_baseline_passes(self) -> None:
+        report = Path(self._tmp.name) / "real-report.json"
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(0, benchmark_config.check(REPO_ROOT, report_json=report))
+
+
+if __name__ == "__main__":
+    unittest.main()

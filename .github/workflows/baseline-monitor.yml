@@ -1,0 +1,81 @@
+name: Baseline Monitor
+
+on:
+  workflow_call:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  monitor:
+    if: ${{ vars.OPENCODE_MODEL != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Prepare history worktree
+        shell: bash
+        run: |
+          if git fetch origin baseline-history:refs/remotes/origin/baseline-history; then
+            git worktree add --detach history refs/remotes/origin/baseline-history
+          else
+            mkdir history
+          fi
+
+      - name: Render trends and active issues
+        shell: bash
+        run: |
+          python -m scripts.benchmark_history trends \
+            --history-dir history \
+            --reference benchmarks/reference.json \
+            --live-reference benchmarks/live-reference.json \
+            --output .baseline/trends.md
+          python -m scripts.benchmark_history issues \
+            --history-dir history \
+            --policy benchmarks/policy.json \
+            --output .baseline/issues.json
+          cat .baseline/trends.md >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload trends
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-trends
+          path: .baseline/trends.md
+          if-no-files-found: error
+
+      - name: Upsert regression issues and close recovered ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh issue list --state open --limit 200 --json number,title > .baseline/open-issues.json
+          if jq -e '.issues | length > 0' .baseline/issues.json >/dev/null; then
+            while IFS= read -r item; do
+              title="$(jq -r '.title' <<<"${item}")"
+              body="$(jq -r '.body' <<<"${item}")"
+              number="$(jq -r --arg title "${title}" '.[] | select(.title == $title) | .number' .baseline/open-issues.json | head -n1)"
+              if [ -n "${number}" ]; then
+                gh issue edit "${number}" --body "${body}"
+              else
+                gh issue create --title "${title}" --body "${body}"
+              fi
+            done < <(jq -c '.issues[]' .baseline/issues.json)
+          fi
+          while IFS= read -r title; do
+            if ! jq -e --arg title "${title}" '.issues[] | select(.title == $title)' .baseline/issues.json >/dev/null; then
+              number="$(jq -r --arg title "${title}" '.[] | select(.title == $title) | .number' .baseline/open-issues.json | head -n1)"
+              if [ -n "${number}" ]; then
+                gh issue close "${number}" --comment "Baseline recovered or is current again."
+              fi
+            fi
+          done < <(jq -r '.[] | select(.title | startswith("[baseline] OpenCode ")) | .title' .baseline/open-issues.json)

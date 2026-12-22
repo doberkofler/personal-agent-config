@@ -1,0 +1,897 @@
+"""Tests for OpenCode live evidence collection, evaluation, and release gates."""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import io
+import json
+import os
+import stat
+import sys
+import tempfile
+import textwrap
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
+from pathlib import Path
+from typing import cast, override
+from unittest.mock import patch
+
+from scripts import benchmark_config, benchmark_sessions
+from scripts.benchmark_sessions import (
+    Decision,
+    Environment,
+    Evidence,
+    LiveError,
+    Repetition,
+    RunMetadata,
+    TokenTotals,
+)
+from tests.harness import REPO_ROOT
+
+FAKE_OPENCODE = r"""
+import base64
+import json
+import os
+import re
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+
+def installed(home):
+    return (home / ".config/opencode/AGENTS.md").is_file()
+
+
+def handler_class():
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            return
+
+        def send_json(self, status, value):
+            body = json.dumps(value).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            expected = "Basic " + base64.b64encode(
+                ("opencode:" + os.environ.get("OPENCODE_SERVER_PASSWORD", "")).encode()
+            ).decode()
+            if self.headers.get("Authorization") != expected:
+                self.send_json(401, {"error": "unauthorized"})
+                return
+            path = urlparse(self.path).path
+            home = Path(os.environ["HOME"])
+            is_installed = installed(home)
+            fake_root = Path(os.environ.get("OPENCODE_FAKE_ROOT", os.getcwd()))
+            if path.endswith("/context/usage"):
+                if os.environ.get("OPENCODE_FAKE_USAGE_ERROR"):
+                    self.send_json(500, {"error": "unavailable"})
+                    return
+                startup = os.environ.get("OPENCODE_FAKE_STARTUP")
+                global_tokens = int(startup) if startup is not None else (12000 if is_installed else 0)
+                buckets = [
+                    {"id": "system", "tokens": 1000},
+                    {"id": "tools", "tokens": 2000},
+                    {"id": "agents_global", "tokens": global_tokens},
+                    {"id": "skills", "tokens": 500 if is_installed else 0},
+                ]
+                self.send_json(
+                    200,
+                    {
+                        "buckets": buckets,
+                        "prompt": {"source": os.environ.get("OPENCODE_FAKE_SOURCE", "live")},
+                        "steps": [
+                            {"input": 5000, "output": 200, "reasoning": 10, "cacheRead": 0, "cacheWrite": 0}
+                        ],
+                    },
+                )
+                return
+            if "/context/raw" in path:
+                if os.environ.get("OPENCODE_FAKE_RAW_ERROR"):
+                    self.send_json(500, {"error": "unavailable"})
+                    return
+                docs = []
+                missing = os.environ.get("OPENCODE_FAKE_MISSING_RULE", "")
+                for path_obj in sorted((fake_root / "docs").glob("*.md")):
+                    if path_obj.name == missing:
+                        continue
+                    docs.append(path_obj.read_text(encoding="utf-8").rstrip("\n"))
+                text = "\n\n".join(docs)
+                if os.environ.get("OPENCODE_FAKE_DUPLICATE_GUIDELINES"):
+                    text = text + "\n\n" + text
+                self.send_json(200, {"parts": [{"category": "agents_global", "text": text}]})
+                return
+            if path == "/api/skill":
+                skills = []
+                base = home / ".agents/skills"
+                if base.is_dir():
+                    for child in sorted(base.iterdir()):
+                        if (child / "SKILL.md").is_file():
+                            skills.append({"id": child.name})
+                if os.environ.get("OPENCODE_FAKE_SKILL_PAYLOAD") == "list":
+                    self.send_json(200, skills)
+                else:
+                    self.send_json(200, {"data": skills})
+                return
+            self.send_json(404, {"error": "not found"})
+    return Handler
+
+
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("opencode v2.6.6")
+    sys.exit(0)
+if args and args[0] == "serve":
+    host = "127.0.0.1"
+    port = 0
+    index = 1
+    while index < len(args):
+        if args[index] == "--hostname":
+            host = args[index + 1]
+            index += 2
+        elif args[index] == "--port":
+            port = int(args[index + 1])
+            index += 2
+        else:
+            index += 1
+    server = ThreadingHTTPServer((host, port), handler_class())
+    print(f"server listening on http://{host}:{port}", flush=True)
+    server.serve_forever()
+if args and args[0] == "run":
+    if os.environ.get("OPENCODE_FAKE_RUN_FAIL"):
+        print("provider failure", file=sys.stderr)
+        sys.exit(2)
+    sleep_for = float(os.environ.get("OPENCODE_FAKE_RUN_SLEEP", "0"))
+    if sleep_for:
+        time.sleep(sleep_for)
+    prompt = args[-1]
+    write = re.search(r"WRITE (\S+) (.*)", prompt)
+    if write:
+        target = Path.cwd() / write.group(1)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(write.group(2) + "\n", encoding="utf-8")
+    print(json.dumps({"type": "step_start", "sessionID": "ses_fake", "part": {"type": "step-start"}}))
+    print(json.dumps({"type": "text", "sessionID": "ses_fake", "part": {"type": "text", "text": "done"}}))
+    skill = re.search(r"SKILL (\S+)", prompt)
+    if skill:
+        print(json.dumps({
+            "type": "tool_use",
+            "sessionID": "ses_fake",
+            "part": {"type": "tool", "tool": "skill", "state": {"input": {"id": skill.group(1)}}},
+        }))
+    print(json.dumps({
+        "type": "step_finish",
+        "sessionID": "ses_fake",
+        "part": {
+            "type": "step-finish",
+            "tokens": {"input": 100, "output": 20, "reasoning": 5, "cache": {"read": 1, "write": 2}, "total": 128},
+        },
+    }))
+    sys.exit(0)
+print("unsupported fake invocation", file=sys.stderr)
+sys.exit(3)
+"""
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _mapping(value: object) -> dict[str, object]:
+    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
+        raise TypeError
+    return cast("dict[str, object]", value)
+
+
+def _write_json(path: Path, value: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _fake_opencode(directory: Path) -> Path:
+    executable = directory / "opencode"
+    executable.write_text(f"#!{sys.executable}\n{textwrap.dedent(FAKE_OPENCODE)}", encoding="utf-8")
+    executable.chmod(executable.stat().st_mode | stat.S_IEXEC)
+    return executable
+
+
+def _run_metadata(started_at: str = "2026-12-20T10:00:00+00:00") -> RunMetadata:
+    return RunMetadata(
+        revision="abc123",
+        run_id="42",
+        run_attempt="1",
+        workflow="test",
+        run_url="https://example.invalid/run/42",
+        trigger="manual",
+        started_at=started_at,
+        completed_at="2026-12-20T10:05:00+00:00",
+    )
+
+
+def _probe_case(cases_dir: Path) -> None:
+    fixture = cases_dir / "probe" / "fixture"
+    _write(fixture / "answer.txt", "draft\n")
+    _write(
+        cases_dir / "probe" / "case.json",
+        json.dumps(
+            {
+                "id": "probe",
+                "description": "Probe",
+                "prompt": "WRITE answer.txt done",
+                "expected_rules": ["general-guidelines.md"],
+                "allowed_changes": ["answer.txt"],
+                "forbidden_edits": [],
+                "checks": [{"type": "file_equals", "path": "answer.txt", "value": "done\n"}],
+            }
+        ),
+    )
+
+
+def _policy(repetitions: int = 1, required_cases: tuple[str, ...] = ("probe",)) -> benchmark_config.Policy:
+    policy = benchmark_config.load_policy(REPO_ROOT / "benchmarks" / "policy.json")
+    return replace(
+        policy,
+        live=replace(
+            policy.live,
+            repetitions=repetitions,
+            min_pass_repetitions=min(policy.live.min_pass_repetitions, repetitions),
+            required_cases=required_cases,
+        ),
+    )
+
+
+def _rep(  # noqa: PLR0913 - test fixture exposes each repetition field.
+    *,
+    startup: int = 1000,
+    passed: bool = True,
+    status: str = "complete",
+    rules_observed: bool = True,
+    missing_rules: tuple[str, ...] = (),
+    copies: int = 1,
+) -> Repetition:
+    return Repetition(
+        status=status,
+        passed=passed if status == "complete" else None,
+        startup_tokens=startup if status == "complete" else None,
+        startup_source="live",
+        bucket_tokens={"system": 100} if status == "complete" else {},
+        session_tokens=(
+            TokenTotals(input=100, output=20, reasoning=0, cache_read=0, cache_write=0, source="context_usage_steps")
+            if status == "complete"
+            else None
+        ),
+        rules_available=status == "complete",
+        rules_observed=rules_observed,
+        global_guidelines_copies=copies,
+        missing_rules=missing_rules,
+        skills_loaded=(),
+        skill_ids=("alpha",),
+        failed_checks=() if passed else ("file_equals:answer.txt",),
+        error=None if status == "complete" else "timeout",
+    )
+
+
+def _evidence(  # noqa: PLR0913 - test fixture exposes each evidence dimension.
+    *,
+    startup: int = 1000,
+    passed: bool = True,
+    rules_observed: bool = True,
+    missing_rules: tuple[str, ...] = (),
+    copies: int = 1,
+    cases: tuple[str, ...] = ("probe",),
+    version: str = "2.6.6",
+    model: str = "test/model",
+    status: str = "complete",
+    missing: tuple[str, ...] = (),
+) -> Evidence:
+    built: dict[str, dict[str, tuple[Repetition, ...]]] = {}
+    for case_id in cases:
+        rep = _rep(
+            startup=startup,
+            passed=passed,
+            rules_observed=rules_observed,
+            missing_rules=missing_rules,
+            copies=copies,
+        )
+        built[case_id] = {"control": (rep,), "installed": (rep,)}
+    return Evidence(
+        status=status,
+        environment=Environment(version, model, "settings"),
+        inputs={"distribution": "a", "installer": "b", "cases": "c", "scorer": "d", "policy": "e"},
+        repetitions=1,
+        run=_run_metadata(),
+        cases=built,
+        missing=missing,
+    )
+
+
+class FakeOpencodeTests(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.executable = _fake_opencode(self.root)
+        self.cases = self.root / "cases"
+        _probe_case(self.cases)
+        self.policy = _policy()
+
+    def _env(self, **values: str) -> contextlib.AbstractContextManager[dict[str, str]]:
+        base = {"OPENCODE_FAKE_ROOT": str(REPO_ROOT)}
+        base.update(values)
+        return patch.dict(os.environ, base)
+
+    def test_real_case_inventory_contains_ten_valid_cases(self) -> None:
+        cases = benchmark_sessions.load_cases(
+            REPO_ROOT / "benchmarks" / "cases", benchmark_config.load_policy(REPO_ROOT / "benchmarks" / "policy.json")
+        )
+        self.assertEqual(10, len(cases))
+        self.assertEqual(
+            {
+                "git-commit-scope",
+                "documentation-link",
+                "typescript-input",
+                "typescript-modules",
+                "react-derived-state",
+                "mui-theme-tokens",
+                "lint-fix-preserve-policy",
+                "sql-left-join",
+                "plsql-null-behavior",
+                "unrelated-plain-edit",
+            },
+            {case.case_id for case in cases},
+        )
+
+    def test_invalid_cases_and_policy_inventory_are_rejected(self) -> None:
+        with self._env(), self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_sessions.load_cases(self.cases, _policy(required_cases=("other",)))
+        bad = self.root / "bad" / "badcase" / "case.json"
+        _write(bad, "not json")
+        with self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_sessions.load_cases(self.root / "bad")
+        _write(
+            bad,
+            json.dumps(
+                {
+                    "id": "wrong",
+                    "prompt": "x",
+                    "expected_rules": [],
+                    "allowed_changes": [],
+                    "forbidden_edits": [],
+                    "checks": [],
+                }
+            ),
+        )
+        with self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_sessions.load_cases(self.root / "bad")
+        with self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_sessions.load_cases(self.root / "missing")
+
+    def test_run_evidence_observes_startup_tokens_and_rule_discovery(self) -> None:
+        with self._env(), redirect_stdout(io.StringIO()):
+            evidence = benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                self.policy,
+                executable=str(self.executable),
+                model="test/model",
+                run=_run_metadata(),
+                repetitions=1,
+                cases_dir=self.cases,
+            )
+        self.assertEqual("complete", evidence.status)
+        self.assertEqual((), evidence.missing)
+        variants = evidence.cases["probe"]
+        installed = variants["installed"][0]
+        control = variants["control"][0]
+        self.assertTrue(installed.passed)
+        self.assertTrue(installed.rules_observed)
+        self.assertEqual(1, installed.global_guidelines_copies)
+        self.assertEqual(15500, installed.startup_tokens)
+        self.assertEqual(3000, control.startup_tokens)
+        self.assertEqual("live", installed.startup_source)
+        if installed.session_tokens is not None:
+            self.assertEqual("context_usage_steps", installed.session_tokens.source)
+        self.assertTrue(installed.skill_ids)
+        rendered = json.dumps(evidence.to_obj())
+        self.assertNotIn("prompt", rendered)
+        self.assertNotIn("done", rendered)
+
+    def test_run_evidence_marks_failures_and_missing_telemetry_incomplete(self) -> None:
+        with self._env(OPENCODE_FAKE_RUN_FAIL="1"):
+            failed = benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                self.policy,
+                executable=str(self.executable),
+                model="test/model",
+                run=_run_metadata(),
+                repetitions=1,
+                cases_dir=self.cases,
+            )
+        self.assertEqual("incomplete", failed.status)
+        self.assertTrue(failed.missing)
+        with self._env(OPENCODE_FAKE_USAGE_ERROR="1"):
+            no_usage = benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                self.policy,
+                executable=str(self.executable),
+                model="test/model",
+                run=_run_metadata(),
+                repetitions=1,
+                cases_dir=self.cases,
+            )
+        self.assertEqual("incomplete", no_usage.status)
+        with self._env(OPENCODE_FAKE_SKILL_PAYLOAD="list"):
+            listed = benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                self.policy,
+                executable=str(self.executable),
+                model="test/model",
+                run=_run_metadata(),
+                repetitions=1,
+                cases_dir=self.cases,
+            )
+        self.assertTrue(listed.cases["probe"]["installed"][0].skill_ids)
+
+    def test_missing_rule_and_run_command_errors(self) -> None:
+        with self._env(OPENCODE_FAKE_MISSING_RULE="general-guidelines.md"):
+            evidence = benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                self.policy,
+                executable=str(self.executable),
+                model="test/model",
+                run=_run_metadata(),
+                repetitions=1,
+                cases_dir=self.cases,
+            )
+        self.assertIn("general-guidelines.md", evidence.cases["probe"]["installed"][0].missing_rules)
+        with self._env(OPENCODE_FAKE_DUPLICATE_GUIDELINES="1"):
+            duplicate = benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                self.policy,
+                executable=str(self.executable),
+                model="test/model",
+                run=_run_metadata(),
+                repetitions=1,
+                cases_dir=self.cases,
+            )
+        self.assertEqual(2, duplicate.cases["probe"]["installed"][0].global_guidelines_copies)
+        with self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                self.policy,
+                executable=str(self.executable),
+                model=" ",
+                run=_run_metadata(),
+                cases_dir=self.cases,
+            )
+        with self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                self.policy,
+                executable=str(self.executable),
+                model="test/model",
+                run=_run_metadata(),
+                cases_dir=self.cases,
+                case_ids=("unknown",),
+            )
+
+
+class EvaluationTests(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self.policy = _policy()
+
+    def test_evaluation_flags_startup_growth_and_pass_drop_above_thresholds(self) -> None:
+        reference = _evidence(startup=1000, passed=True)
+        no_flag = benchmark_sessions.evaluate_evidence(_evidence(startup=1100, passed=True), reference, self.policy)
+        self.assertEqual("pass", no_flag.status)
+        self.assertEqual((), no_flag.flagged)
+        flagged = benchmark_sessions.evaluate_evidence(_evidence(startup=1102, passed=False), reference, self.policy)
+        self.assertEqual("flagged", flagged.status)
+        self.assertEqual(("probe",), flagged.flagged)
+        codes = {item["code"] for item in flagged.violations}
+        self.assertEqual({"startup_tokens_regressed", "task_pass_regressed"}, codes)
+
+    def test_evaluation_guidance_version_and_incomplete_handling(self) -> None:
+        reference = _evidence()
+        missing_guidance = benchmark_sessions.evaluate_evidence(
+            _evidence(rules_observed=False, missing_rules=("general-guidelines.md",)),
+            reference,
+            self.policy,
+        )
+        self.assertEqual("fail", missing_guidance.status)
+        self.assertIn("required_guidance_missing", {item["code"] for item in missing_guidance.violations})
+        duplicate = benchmark_sessions.evaluate_evidence(_evidence(copies=2), reference, self.policy)
+        self.assertEqual("fail", duplicate.status)
+        version = benchmark_sessions.evaluate_evidence(_evidence(version="2.7.0"), reference, self.policy)
+        self.assertEqual("incomplete", version.status)
+        self.assertTrue(any("version mismatch" in marker for marker in version.missing))
+        incomplete = benchmark_sessions.evaluate_evidence(
+            _evidence(status="incomplete", missing=("boom",)), reference, self.policy
+        )
+        self.assertEqual("incomplete", incomplete.status)
+        absent = benchmark_sessions.evaluate_evidence(_evidence(), _evidence(cases=("other",)), self.policy)
+        self.assertEqual("incomplete", absent.status)
+
+    def test_confirmation_pass_fail_clear_incomplete_and_guidance(self) -> None:
+        reference = _evidence()
+        initial = benchmark_sessions.evaluate_evidence(_evidence(startup=5000, passed=False), reference, self.policy)
+        passing_retry = benchmark_sessions.evaluate_evidence(
+            _evidence(startup=1000, passed=True), reference, self.policy
+        )
+        decision = benchmark_sessions.confirm(
+            initial,
+            _evidence(startup=5000, passed=False),
+            passing_retry,
+            _evidence(),
+            completed_at="2026-12-20T11:00:00+00:00",
+        )
+        self.assertEqual("pass", decision.status)
+        self.assertEqual(("probe",), decision.cleared_cases)
+        failing_retry = benchmark_sessions.evaluate_evidence(
+            _evidence(startup=5000, passed=False), reference, self.policy
+        )
+        confirmed = benchmark_sessions.confirm(
+            initial,
+            _evidence(startup=5000, passed=False),
+            failing_retry,
+            _evidence(startup=5000, passed=False),
+        )
+        self.assertEqual("fail", confirmed.status)
+        self.assertEqual(("probe",), confirmed.confirmed_cases)
+        missing_retry = benchmark_sessions.confirm(initial, _evidence(startup=5000, passed=False), None, None)
+        self.assertEqual("incomplete", missing_retry.status)
+        clean = benchmark_sessions.evaluate_evidence(_evidence(), reference, self.policy)
+        self.assertEqual(
+            "pass",
+            benchmark_sessions.confirm(clean, _evidence(), None, None).status,
+        )
+        bad = benchmark_sessions.evaluate_evidence(_evidence(rules_observed=False), reference, self.policy)
+        self.assertEqual("fail", benchmark_sessions.confirm(bad, _evidence(), None, None).status)
+
+    def test_evidence_parsing_rejects_malformed_records(self) -> None:
+        valid = _evidence().to_obj()
+        benchmark_sessions.parse_evidence(valid)
+        mutations: list[tuple[str, object]] = [
+            ("schema_version", 2),
+            ("agent", "claude"),
+            ("kind", "other"),
+            ("status", "bad"),
+            ("environment", []),
+            ("inputs", {"x": 1}),
+            ("run", {}),
+            ("repetitions", 0),
+            ("cases", {"probe": {"control": []}}),
+            ("missing", "x"),
+        ]
+        for key, value in mutations:
+            changed = copy.deepcopy(valid)
+            changed[key] = value
+            with self.subTest(key=key), self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
+                benchmark_sessions.parse_evidence(changed)
+        changed = copy.deepcopy(valid)
+        _map = _mapping(changed["cases"])
+        case = _mapping(_map["probe"])
+        case["control"] = [{"status": "incomplete"}]
+        with self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_sessions.parse_evidence(changed)
+
+    def test_verify_release_requires_current_matching_pass(self) -> None:
+        policy = benchmark_config.load_policy(REPO_ROOT / "benchmarks" / "policy.json")
+        inputs = benchmark_sessions.current_inputs(REPO_ROOT, policy)
+        reference = _evidence(model="test/model")
+        reference_obj = reference.to_obj()
+        reference_obj["environment"] = {
+            "opencode_version": policy.vendor_limits.verified_version,
+            "model": "test/model",
+            "settings_digest": "settings",
+        }
+        reference_obj["inputs"] = inputs
+        reference = benchmark_sessions.parse_evidence(reference_obj)
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        reference_path = tmp / "live-reference.json"
+        _write_json(reference_path, reference.to_obj())
+        history = tmp / "history"
+        decision = Decision(
+            status="pass",
+            completed_at="2026-12-20T10:00:00+00:00",
+            environment=reference.environment,
+            inputs=inputs,
+            flagged_cases=(),
+            confirmed_cases=(),
+            cleared_cases=(),
+            violations=(),
+            missing=(),
+        ).to_obj()
+        decision["kind"] = "live-decision"
+        decision["agent"] = "opencode"
+        _write_json(history / "pass.json", decision)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                0,
+                benchmark_sessions.main(
+                    [
+                        "verify-release",
+                        "--root",
+                        str(REPO_ROOT),
+                        "--policy",
+                        str(REPO_ROOT / "benchmarks" / "policy.json"),
+                        "--reference",
+                        str(reference_path),
+                        "--history-dir",
+                        str(history),
+                        "--now",
+                        "2026-12-22T10:00:00+00:00",
+                    ]
+                ),
+            )
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                10,
+                benchmark_sessions.main(
+                    [
+                        "verify-release",
+                        "--root",
+                        str(REPO_ROOT),
+                        "--policy",
+                        str(REPO_ROOT / "benchmarks" / "policy.json"),
+                        "--reference",
+                        str(reference_path),
+                        "--history-dir",
+                        str(history),
+                        "--now",
+                        "2027-01-10T10:00:00+00:00",
+                    ]
+                ),
+            )
+        _write_json(
+            history / "later.json",
+            decision | {"status": "fail", "completed_at": "2026-12-20T11:00:00+00:00"},
+        )
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                1,
+                benchmark_sessions.main(
+                    [
+                        "verify-release",
+                        "--root",
+                        str(REPO_ROOT),
+                        "--policy",
+                        str(REPO_ROOT / "benchmarks" / "policy.json"),
+                        "--reference",
+                        str(reference_path),
+                        "--history-dir",
+                        str(history),
+                        "--now",
+                        "2026-12-20T12:00:00+00:00",
+                    ]
+                ),
+            )
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                10,
+                benchmark_sessions.main(
+                    [
+                        "verify-release",
+                        "--root",
+                        str(REPO_ROOT),
+                        "--policy",
+                        str(REPO_ROOT / "benchmarks" / "policy.json"),
+                        "--reference",
+                        str(reference_path),
+                        "--history-dir",
+                        str(tmp / "missing"),
+                    ]
+                ),
+            )
+
+
+class LiveCommandTests(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.executable = _fake_opencode(self.root)
+        self.cases = self.root / "cases"
+        _probe_case(self.cases)
+        self.policy = _policy()
+        self.policy_path = self.root / "policy.json"
+        _write_json(self.policy_path, self.policy.to_obj())
+
+    def test_run_cli_then_evaluate_and_candidate(self) -> None:
+        evidence_path = self.root / "evidence.json"
+        env = {"OPENCODE_FAKE_ROOT": str(REPO_ROOT)}
+        with (
+            patch.dict(os.environ, env),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(
+                0,
+                benchmark_sessions.main(
+                    [
+                        "run",
+                        "--root",
+                        str(REPO_ROOT),
+                        "--policy",
+                        str(self.policy_path),
+                        "--cases-dir",
+                        str(self.cases),
+                        "--opencode",
+                        str(self.executable),
+                        "--model",
+                        "test/model",
+                        "--case",
+                        "probe",
+                        "--repetitions",
+                        "1",
+                        "--output",
+                        str(evidence_path),
+                    ]
+                ),
+            )
+        evidence = benchmark_sessions.load_evidence(evidence_path)
+        self.assertEqual("complete", evidence.status)
+        reference_path = self.root / "reference.json"
+        reference_obj = evidence.to_obj()
+        _map = _mapping(reference_obj["cases"])
+        probe = _mapping(_map["probe"])
+        installed = probe["installed"]
+        if not isinstance(installed, list) or not isinstance(installed[0], dict):
+            raise TypeError
+        installed[0]["startup_tokens"] = 1
+        _write_json(reference_path, reference_obj)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                1,
+                benchmark_sessions.main(
+                    [
+                        "evaluate",
+                        "--policy",
+                        str(self.policy_path),
+                        "--reference",
+                        str(reference_path),
+                        "--evidence",
+                        str(evidence_path),
+                    ]
+                ),
+            )
+        candidate_path = self.root / "candidate.json"
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                0,
+                benchmark_sessions.main(
+                    [
+                        "candidate",
+                        "--evidence",
+                        str(evidence_path),
+                        "--output",
+                        str(candidate_path),
+                        "--reason",
+                        "baseline",
+                        "--evidence-text",
+                        "fake opencode",
+                    ]
+                ),
+            )
+        self.assertTrue(candidate_path.is_file())
+        with self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_sessions.load_evidence(self.root / "missing.json")
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                1,
+                benchmark_sessions.main(
+                    [
+                        "candidate",
+                        "--evidence",
+                        str(evidence_path),
+                        "--output",
+                        str(candidate_path),
+                        "--reason",
+                        " ",
+                        "--evidence-text",
+                        "proof",
+                    ]
+                ),
+            )
+
+    def test_suite_retries_flagged_case_and_confirms_regression(self) -> None:
+        evidence_path = self.root / "baseline.json"
+        env = {"OPENCODE_FAKE_ROOT": str(REPO_ROOT)}
+        with patch.dict(os.environ, env), redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                0,
+                benchmark_sessions.main(
+                    [
+                        "run",
+                        "--root",
+                        str(REPO_ROOT),
+                        "--policy",
+                        str(self.policy_path),
+                        "--cases-dir",
+                        str(self.cases),
+                        "--opencode",
+                        str(self.executable),
+                        "--model",
+                        "test/model",
+                        "--case",
+                        "probe",
+                        "--repetitions",
+                        "1",
+                        "--output",
+                        str(evidence_path),
+                    ]
+                ),
+            )
+        reference_obj = benchmark_sessions.load_evidence(evidence_path).to_obj()
+        _map = _mapping(reference_obj["cases"])
+        probe = _mapping(_map["probe"])
+        installed = probe["installed"]
+        if not isinstance(installed, list) or not isinstance(installed[0], dict):
+            raise TypeError
+        installed[0]["startup_tokens"] = 1
+        reference_path = self.root / "reference.json"
+        _write_json(reference_path, reference_obj)
+        output_dir = self.root / "suite"
+        with patch.dict(os.environ, env), redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                1,
+                benchmark_sessions.main(
+                    [
+                        "suite",
+                        "--root",
+                        str(REPO_ROOT),
+                        "--policy",
+                        str(self.policy_path),
+                        "--reference",
+                        str(reference_path),
+                        "--cases-dir",
+                        str(self.cases),
+                        "--opencode",
+                        str(self.executable),
+                        "--model",
+                        "test/model",
+                        "--output-dir",
+                        str(output_dir),
+                    ]
+                ),
+            )
+        decision = json.loads((output_dir / "decision.json").read_text(encoding="utf-8"))
+        self.assertEqual("fail", decision["status"])
+        self.assertIn("probe", decision["confirmed_cases"])
+        self.assertTrue((output_dir / "initial-evidence.json").is_file())
+        self.assertTrue((output_dir / "retry-evidence.json").is_file())
+        with patch.dict(os.environ, env), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                1,
+                benchmark_sessions.main(
+                    [
+                        "suite",
+                        "--root",
+                        str(REPO_ROOT),
+                        "--policy",
+                        str(self.policy_path),
+                        "--reference",
+                        str(self.root / "missing.json"),
+                        "--cases-dir",
+                        str(self.cases),
+                        "--opencode",
+                        str(self.executable),
+                        "--model",
+                        "test/model",
+                    ]
+                ),
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

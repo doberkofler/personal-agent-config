@@ -22,4 +22,4 @@ else
     commit=$2
 fi
 git -c core.hooksPath=/dev/null checkout --quiet --detach "$commit"
-"$python" -m scripts.verify_python
+BASELINE_COMMIT="$commit" "$python" -m scripts.verify

@@ -1,4 +1,5 @@
 #!/bin/sh
 set -eu
 tree=$(git write-tree)
-exec sh .githooks/verify-snapshot staged "$tree"
+comparison=$(git rev-parse --verify HEAD 2>/dev/null || true)
+BASELINE_COMPARISON_REF="$comparison" exec sh .githooks/verify-snapshot staged "$tree"

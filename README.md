@@ -147,11 +147,11 @@ Commit the verification scripts before pushing: older snapshots without them fai
 Local hooks can be bypassed. GitHub Actions runs the same verification on branch pushes, pull requests,
 and before publishing releases. Require the `test` check in branch protection to block merges on failure.
 
-Run these checks in the activated environment:
+Run the local verification wrapper, which also checks whitespace and compares the benchmark
+against `HEAD`:
 
 ```bash
-python -m scripts.verify_python
-git diff --check
+./verify.sh
 python3 sync_ai_rules.py --check
 ```
 
@@ -160,6 +160,86 @@ Coverage includes branches and subprocesses, with an 80% minimum combined score.
 The provenance test downloads a pinned public snapshot from GitHub. Missing tools and skipped required tests fail.
 Distribution integrity and synchronization must both report `ok` after syncing distribution changes.
 The installer needs no quality tools. TypeScript examples remain documentation-only.
+
+### OpenCode baseline checks
+
+Continuous baseline checks currently cover **OpenCode only**. Claude Code, Codex, and Pi
+baselines are postponed; their existing installer support is unchanged.
+
+`python -m scripts.verify` first runs `python -m scripts.benchmark_config check` and writes
+`.baseline/report.json` plus `.baseline/report.md`. The check installs the current tree into a
+disposable home, compares it with an independent expected layout, checks required content and
+references, repeats the install, verifies user-owned rules survive, and enforces
+`benchmarks/policy.json` budgets against `benchmarks/reference.json`. The current fixed budget
+is 57,538 bytes for global rules and 2,574 bytes for skill metadata. On-demand commands and
+skill resources are reported separately. OpenCode V2.6.6 documents no global `AGENTS.md`
+truncation limit, so file size alone is not treated as truncation.
+
+Git hooks pass the staged or outgoing snapshot and its comparison revision to verification.
+CI also compares against the pull request base or previous remote commit, publishes the report
+even when verification fails, and records history on the `baseline-history` branch for pushes
+to `main`. History records are compact and sanitized; raw transcripts are never stored.
+
+Generate a reviewed reference candidate explicitly after an intentional change:
+
+```bash
+python -m scripts.benchmark_config candidate \
+  --reason "Why the baseline changes" \
+  --evidence "Link or description of supporting evidence"
+```
+
+Lowering budgets or adding cases does not need extra approval. Raising budgets, removing cases,
+removing blocking categories, or weakening live thresholds requires the protected
+[Approve Baseline Change](.github/workflows/baseline-approve.yml) workflow with environment
+`baseline-approval`. A candidate cannot raise a budget in the same change that exceeds the
+comparison revision's budget without that approval record.
+
+Live OpenCode measurements use ten repeatable cases in [`benchmarks/cases/`](benchmarks/cases/).
+Each repetition creates a fresh home, synthetic Git project, and private OpenCode server. It
+records startup token buckets, later session tokens, discovered skills, global guideline
+presence, tool calls, file diffs, and task outcomes. It compares three repetitions with the
+approved live reference and retries initially flagged cases once as a fresh batch. Missing
+credentials, telemetry, timeouts, or version mismatches are incomplete evidence, never zeroes
+or passes. Thresholds are five percent and 100 startup tokens, plus a drop from at least two
+passing repetitions to fewer than two.
+
+Live baseline setup:
+
+1. Set the repository variable `OPENCODE_MODEL` to the pinned model identifier.
+2. Add only the provider secret matching that model, such as `OPENAI_API_KEY` or
+   `DEEPSEEK_API_KEY`, and protect the `baseline-live` and `baseline-approval` GitHub
+   environments with required reviewers.
+3. To establish the first reference, run the
+   [Baseline Live](.github/workflows/baseline-live.yml) workflow manually with `bootstrap`
+   enabled. It captures evidence without evaluating it and uploads
+   `live-reference-candidate.json` as an artifact. Review the candidate and commit it as
+   `benchmarks/live-reference.json`.
+4. Subsequent manual, scheduled, and push runs compare against that reference, retry flagged
+   cases, and upload their decision artifacts.
+
+Run live OpenCode benchmarks locally with provider credentials configured:
+
+```bash
+./benchmark.sh
+./benchmark.sh typescript-input
+```
+
+`./benchmark.sh` runs the full suite against the approved live reference and requires a clean
+comparison. Passing a case ID runs that case once without evaluation and writes
+`.baseline/live/evidence.json` for inspection.
+
+The live workflow runs weekly and on distribution changes to `main` when `OPENCODE_MODEL` is
+configured. The [Baseline Monitor](.github/workflows/baseline-monitor.yml) runs daily, keeps
+trends, opens or updates one issue per active regression, and closes recovered issues after
+eight days without a fresh live run. Release builds require current passing live evidence for
+the same distribution, installer, cases, scorer, policy, OpenCode version, and model within
+eight days. If evidence is missing or stale, the protected release gate runs the live suite for
+the tag and blocks publication until it passes.
+
+The initial live reference is intentionally not fabricated: external provider runs require
+approval and configured credentials, so `benchmarks/live-reference.json` must be created
+through that workflow before live gating and releases can pass. See
+[`baseline-ci-plan.md`](baseline-ci-plan.md) for the design and deferred agent scope.
 
 ## Cut a release
 

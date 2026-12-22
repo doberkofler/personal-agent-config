@@ -1,0 +1,265 @@
+name: Baseline Live
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      bootstrap:
+        description: Capture the initial live reference when none is committed
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "commands/**"
+      - "skills/**"
+      - "sync_ai_rules.py"
+      - "scripts/benchmark_config.py"
+      - "scripts/benchmark_sessions.py"
+      - "benchmarks/cases/**"
+      - "benchmarks/policy.json"
+      - "benchmarks/live-reference.json"
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+jobs:
+  measure:
+    if: ${{ vars.OPENCODE_MODEL != '' }}
+    runs-on: ubuntu-latest
+    environment: baseline-live
+    permissions:
+      contents: read
+      actions: read
+      issues: none
+    timeout-minutes: 120
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+    env:
+      OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL }}
+      OPENAI_API_KEY: ${{ startsWith(vars.OPENCODE_MODEL, 'openai/') && secrets.OPENAI_API_KEY || '' }}
+      ANTHROPIC_API_KEY: ${{ startsWith(vars.OPENCODE_MODEL, 'anthropic/') && secrets.ANTHROPIC_API_KEY || '' }}
+      GOOGLE_GENERATIVE_AI_API_KEY: ${{ startsWith(vars.OPENCODE_MODEL, 'google/') && secrets.GOOGLE_GENERATIVE_AI_API_KEY || '' }}
+      GEMINI_API_KEY: ${{ startsWith(vars.OPENCODE_MODEL, 'google/') && secrets.GEMINI_API_KEY || '' }}
+      DEEPSEEK_API_KEY: ${{ startsWith(vars.OPENCODE_MODEL, 'deepseek/') && secrets.DEEPSEEK_API_KEY || '' }}
+      OPENROUTER_API_KEY: ${{ startsWith(vars.OPENCODE_MODEL, 'openrouter/') && secrets.OPENROUTER_API_KEY || '' }}
+      OPENCODE_API_KEY: ${{ startsWith(vars.OPENCODE_MODEL, 'opencode/') && secrets.OPENCODE_API_KEY || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check approved live reference
+        id: mode
+        shell: bash
+        env:
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${BOOTSTRAP}" = "true" ]; then
+            if [ -f benchmarks/live-reference.json ]; then
+              echo "Refusing to bootstrap: benchmarks/live-reference.json already exists." >&2
+              exit 1
+            fi
+            echo "mode=bootstrap" >> "${GITHUB_OUTPUT}"
+          elif [ -f benchmarks/live-reference.json ]; then
+            echo "mode=suite" >> "${GITHUB_OUTPUT}"
+          else
+            echo "No approved live reference exists. Dispatch this workflow with bootstrap=true to capture one." >&2
+            exit 1
+          fi
+
+      - name: Install pinned OpenCode
+        shell: bash
+        run: |
+          archive="${RUNNER_TEMP}/opencode.tar.gz"
+          curl -fsSL -o "${archive}" https://opencode.ai/files/bin/2.6.6/opencode-linux-x64-baseline.tar.gz
+          echo "66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e  ${archive}" | sha256sum -c -
+          mkdir -p "${HOME}/.local/bin"
+          tar -xzf "${archive}" -C "${HOME}/.local/bin" opencode
+          chmod +x "${HOME}/.local/bin/opencode"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          "${HOME}/.local/bin/opencode" --version
+
+      - name: Run live OpenCode suite
+        id: suite
+        if: steps.mode.outputs.mode == 'suite'
+        continue-on-error: true
+        shell: bash
+        run: |
+          test -n "${OPENCODE_MODEL}"
+          python -m scripts.benchmark_sessions suite \
+            --root . \
+            --policy benchmarks/policy.json \
+            --reference benchmarks/live-reference.json \
+            --output-dir .baseline/live \
+            --opencode "$(command -v opencode)" \
+            --model "${OPENCODE_MODEL}" \
+            --revision "${GITHUB_SHA}" \
+            --run-id "${GITHUB_RUN_ID}" \
+            --run-attempt "${GITHUB_RUN_ATTEMPT}" \
+            --workflow "${GITHUB_WORKFLOW}" \
+            --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --trigger "${GITHUB_EVENT_NAME}"
+
+      - name: Capture initial live reference
+        id: bootstrap
+        if: steps.mode.outputs.mode == 'bootstrap'
+        continue-on-error: true
+        shell: bash
+        run: |
+          test -n "${OPENCODE_MODEL}"
+          python -m scripts.benchmark_sessions run \
+            --root . \
+            --policy benchmarks/policy.json \
+            --output .baseline/live/bootstrap-evidence.json \
+            --opencode "$(command -v opencode)" \
+            --model "${OPENCODE_MODEL}" \
+            --revision "${GITHUB_SHA}" \
+            --run-id "${GITHUB_RUN_ID}" \
+            --run-attempt "${GITHUB_RUN_ATTEMPT}" \
+            --workflow "${GITHUB_WORKFLOW}" \
+            --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --trigger "${GITHUB_EVENT_NAME}"
+          python -m scripts.benchmark_sessions candidate \
+            --evidence .baseline/live/bootstrap-evidence.json \
+            --output .baseline/live/live-reference-candidate.json \
+            --reason "Bootstrap live OpenCode reference" \
+            --evidence-text "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+      - name: Publish live summary
+        if: always() && steps.mode.outcome == 'success'
+        shell: bash
+        env:
+          MODE: ${{ steps.mode.outputs.mode }}
+        run: |
+          if [ "${MODE}" = "bootstrap" ]; then
+            {
+              echo "# OpenCode live baseline bootstrap"
+              echo
+              if [ -f .baseline/live/live-reference-candidate.json ]; then
+                echo "Review the downloaded artifact and commit \`live-reference-candidate.json\` as"
+                echo "\`benchmarks/live-reference.json\`."
+              else
+                echo "The initial live reference candidate was not produced."
+              fi
+            } >> "${GITHUB_STEP_SUMMARY}"
+          elif [ -f .baseline/live/decision.json ]; then
+            python - <<'PY' >> "${GITHUB_STEP_SUMMARY}"
+          import json
+          from pathlib import Path
+          decision = json.loads(Path(".baseline/live/decision.json").read_text(encoding="utf-8"))
+          print("# OpenCode live baseline")
+          print()
+          print(f"- Status: **{decision.get('status')}**")
+          print(f"- Confirmed cases: {', '.join(decision.get('confirmed_cases', [])) or 'none'}")
+          print(f"- Cleared cases: {', '.join(decision.get('cleared_cases', [])) or 'none'}")
+          print(f"- Missing evidence: {len(decision.get('missing', []))}")
+          PY
+          else
+            echo "Live decision report is missing." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Upload live artifacts
+        if: always() && steps.mode.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-live-artifacts
+          path: .baseline/live/
+          if-no-files-found: error
+
+      - name: Block on live failure
+        if: steps.suite.outcome == 'failure' || steps.bootstrap.outcome == 'failure'
+        run: exit 1
+
+  publish:
+    needs: measure
+    if: ${{ always() && needs.measure.result != 'skipped' && needs.measure.outputs.mode == 'suite' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+      issues: none
+    concurrency:
+      group: baseline-history-publisher
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download live artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: baseline-live-artifacts
+          path: .baseline/live
+
+      - name: Prepare history worktree
+        shell: bash
+        run: |
+          git fetch origin baseline-history:refs/remotes/origin/baseline-history || true
+          if git show-ref --verify --quiet refs/remotes/origin/baseline-history; then
+            git worktree add history refs/remotes/origin/baseline-history
+          else
+            git worktree add --detach history
+            (
+              cd history
+              git checkout --orphan baseline-history
+              git rm -rf . >/dev/null 2>&1 || true
+              find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+            )
+          fi
+          git -C history config user.name "github-actions[bot]"
+          git -C history config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Record live history
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(.baseline/live/*.json)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No live artifacts to record." >&2
+            exit 1
+          fi
+          for file in "${files[@]}"; do
+            label="$(basename "${file}" .json)"
+            python -m scripts.benchmark_history record \
+              --history-dir history \
+              --record "${file}" \
+              --kind live \
+              --revision "${GITHUB_SHA}" \
+              --run-id "${GITHUB_RUN_ID}" \
+              --run-attempt "${GITHUB_RUN_ATTEMPT}" \
+              --workflow "${GITHUB_WORKFLOW}" \
+              --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+              --trigger "${GITHUB_EVENT_NAME}" \
+              --label "${label}"
+          done
+
+      - name: Commit and push history
+        shell: bash
+        run: |
+          cd history
+          if [ -n "$(git status --porcelain)" ]; then
+            git add records
+            git commit -m "Record live OpenCode baseline ${GITHUB_SHA::12} (${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT})"
+            git push origin HEAD:baseline-history
+          else
+            echo "Baseline history unchanged."
+          fi
+
+  report:
+    needs: publish
+    uses: ./.github/workflows/baseline-monitor.yml

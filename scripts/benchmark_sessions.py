@@ -1,0 +1,1722 @@
+"""Run and evaluate live OpenCode baseline sessions.
+
+Each repetition gets a disposable home, project, and private OpenCode server. Evidence stores
+only compact metrics, hashes, checks, and discovered identifiers — never raw transcripts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import contextlib
+import fnmatch
+import hashlib
+import json
+import os
+import queue
+import re
+import secrets
+import shutil
+import socket
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, NoReturn
+
+from scripts.benchmark_config import AGENT, BaselineError, Policy, load_policy
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
+LIVE_SCHEMA_VERSION = 1
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CASES = ROOT / "benchmarks" / "cases"
+DEFAULT_POLICY = ROOT / "benchmarks" / "policy.json"
+DEFAULT_LIVE_REFERENCE = ROOT / "benchmarks" / "live-reference.json"
+STARTUP_BUCKETS = ("system", "tools", "agents_global", "agents_local", "skills", "mcp")
+ALLOWED_ENV_PREFIXES = (
+    "OPENAI_",
+    "ANTHROPIC_",
+    "GOOGLE_",
+    "GEMINI_",
+    "DEEPSEEK_",
+    "OPENROUTER_",
+    "XAI_",
+    "AZURE_",
+    "AWS_",
+    "PORTKEY_",
+    "LITELLM_",
+    "OPENCODE_",
+)
+SYSTEM_ENV = {
+    "PATH",
+    "PATHEXT",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "WINDIR",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+}
+SECRET_ENV_NAMES = {
+    "OPENCODE_CONFIG",
+    "OPENCODE_CONFIG_CONTENT",
+    "OPENCODE_DB",
+    "OPENCODE_SERVER_PASSWORD",
+}
+CHECK_TYPES = {
+    "file_contains",
+    "file_not_contains",
+    "file_equals",
+    "file_unchanged",
+    "git_last_commit_paths",
+    "tool_not_called",
+}
+VERSION_PATTERN = re.compile(r"(\d+\.\d+\.\d+)")
+DEFAULT_TIMEOUT = 300
+
+type JsonObject = dict[str, object]
+
+
+class LiveError(Exception):
+    """Raised when live evidence or a live run cannot be produced or validated."""
+
+
+def _fail(message: str) -> NoReturn:
+    raise LiveError(message)
+
+
+@dataclass(frozen=True)
+class Check:
+    """One declarative scorer assertion."""
+
+    kind: str
+    path: str = ""
+    text: str = ""
+    value: str = ""
+    paths: tuple[str, ...] = ()
+    tool: str = ""
+    regex: bool = False
+
+
+@dataclass(frozen=True)
+class Case:
+    """One synthetic repository task and its observable scorer."""
+
+    case_id: str
+    prompt: str
+    expected_rules: tuple[str, ...]
+    allowed_changes: tuple[str, ...]
+    forbidden_edits: tuple[str, ...]
+    checks: tuple[Check, ...]
+    fixture: Path
+
+
+@dataclass(frozen=True)
+class TokenTotals:
+    """Token accounting from either context usage steps or run events."""
+
+    input: int
+    output: int
+    reasoning: int
+    cache_read: int
+    cache_write: int
+    source: str
+
+    def to_obj(self) -> JsonObject:
+        """Serialize deterministically."""
+        return {
+            "input": self.input,
+            "output": self.output,
+            "reasoning": self.reasoning,
+            "cache_read": self.cache_read,
+            "cache_write": self.cache_write,
+            "source": self.source,
+        }
+
+
+@dataclass(frozen=True)
+class Repetition:
+    """Sanitized result of one control or installed OpenCode session."""
+
+    status: str
+    passed: bool | None
+    startup_tokens: int | None
+    startup_source: str | None
+    bucket_tokens: dict[str, int]
+    session_tokens: TokenTotals | None
+    rules_available: bool
+    rules_observed: bool
+    global_guidelines_copies: int
+    missing_rules: tuple[str, ...]
+    skills_loaded: tuple[str, ...]
+    skill_ids: tuple[str, ...]
+    failed_checks: tuple[str, ...]
+    error: str | None
+
+    def to_obj(self) -> JsonObject:
+        """Serialize deterministically."""
+        return {
+            "status": self.status,
+            "passed": self.passed,
+            "startup_tokens": self.startup_tokens,
+            "startup_source": self.startup_source,
+            "bucket_tokens": self.bucket_tokens,
+            "session_tokens": None if self.session_tokens is None else self.session_tokens.to_obj(),
+            "rules_available": self.rules_available,
+            "rules_observed": self.rules_observed,
+            "global_guidelines_copies": self.global_guidelines_copies,
+            "missing_rules": list(self.missing_rules),
+            "skills_loaded": list(self.skills_loaded),
+            "skill_ids": list(self.skill_ids),
+            "failed_checks": list(self.failed_checks),
+            "error": self.error,
+        }
+
+
+@dataclass(frozen=True)
+class Environment:
+    """Agent, model, and settings identity of a live evidence batch."""
+
+    opencode_version: str
+    model: str
+    settings_digest: str
+
+    def to_obj(self) -> JsonObject:
+        """Serialize deterministically."""
+        return {
+            "opencode_version": self.opencode_version,
+            "model": self.model,
+            "settings_digest": self.settings_digest,
+        }
+
+
+@dataclass(frozen=True)
+class RunMetadata:
+    """CI or local run identity retained in history."""
+
+    revision: str
+    run_id: str
+    run_attempt: str
+    workflow: str
+    run_url: str
+    trigger: str
+    started_at: str
+    completed_at: str
+
+    def to_obj(self) -> JsonObject:
+        """Serialize deterministically."""
+        return {
+            "revision": self.revision,
+            "run_id": self.run_id,
+            "run_attempt": self.run_attempt,
+            "workflow": self.workflow,
+            "run_url": self.run_url,
+            "trigger": self.trigger,
+            "started_at": self.started_at,
+            "completed_at": self.completed_at,
+        }
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """Compact sanitized live measurement batch."""
+
+    status: str
+    environment: Environment
+    inputs: dict[str, str]
+    repetitions: int
+    run: RunMetadata
+    cases: dict[str, dict[str, tuple[Repetition, ...]]]
+    missing: tuple[str, ...]
+
+    def to_obj(self) -> JsonObject:
+        """Serialize deterministically."""
+        return {
+            "schema_version": LIVE_SCHEMA_VERSION,
+            "agent": AGENT,
+            "kind": "live-evidence",
+            "status": self.status,
+            "environment": self.environment.to_obj(),
+            "inputs": self.inputs,
+            "repetitions": self.repetitions,
+            "run": self.run.to_obj(),
+            "cases": {
+                case_id: {variant: [item.to_obj() for item in repetitions] for variant, repetitions in variants.items()}
+                for case_id, variants in sorted(self.cases.items())
+            },
+            "missing": list(self.missing),
+        }
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    """Comparison of candidate live evidence with a reference and policy."""
+
+    status: str
+    environment: Environment
+    inputs: dict[str, str]
+    cases: dict[str, JsonObject]
+    violations: tuple[JsonObject, ...]
+    flagged: tuple[str, ...]
+    missing: tuple[str, ...]
+
+    def to_obj(self) -> JsonObject:
+        """Serialize deterministically."""
+        return {
+            "schema_version": LIVE_SCHEMA_VERSION,
+            "agent": AGENT,
+            "kind": "live-evaluation",
+            "status": self.status,
+            "environment": self.environment.to_obj(),
+            "inputs": self.inputs,
+            "cases": self.cases,
+            "violations": list(self.violations),
+            "flagged": list(self.flagged),
+            "missing": list(self.missing),
+        }
+
+
+@dataclass(frozen=True)
+class Decision:
+    """Final pass/fail decision after retrying every initially flagged case."""
+
+    status: str
+    completed_at: str
+    environment: Environment
+    inputs: dict[str, str]
+    flagged_cases: tuple[str, ...]
+    confirmed_cases: tuple[str, ...]
+    cleared_cases: tuple[str, ...]
+    violations: tuple[JsonObject, ...]
+    missing: tuple[str, ...]
+
+    def to_obj(self) -> JsonObject:
+        """Serialize deterministically."""
+        return {
+            "schema_version": LIVE_SCHEMA_VERSION,
+            "agent": AGENT,
+            "kind": "live-decision",
+            "status": self.status,
+            "completed_at": self.completed_at,
+            "environment": self.environment.to_obj(),
+            "inputs": self.inputs,
+            "flagged_cases": list(self.flagged_cases),
+            "confirmed_cases": list(self.confirmed_cases),
+            "cleared_cases": list(self.cleared_cases),
+            "violations": list(self.violations),
+            "missing": list(self.missing),
+        }
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _canonical_json(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _write_json(path: Path, value: JsonObject) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _read_json(path: Path) -> JsonObject:
+    try:
+        loaded: object = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        msg = f"cannot read {path}: {exc}"
+        raise LiveError(msg) from exc
+    if not isinstance(loaded, dict):
+        _fail(f"{path} must contain a JSON object")
+    result: JsonObject = {}
+    for key, value in loaded.items():
+        if not isinstance(key, str):
+            _fail(f"{path} contains a non-string key")
+        result[key] = value
+    return result
+
+
+def _object(value: object, name: str) -> JsonObject:
+    if not isinstance(value, dict):
+        _fail(f"{name} must be an object")
+    result: JsonObject = {}
+    for key, item in value.items():
+        if not isinstance(key, str):
+            _fail(f"{name} contains a non-string key")
+        result[key] = item
+    return result
+
+
+def _string(value: object, name: str) -> str:
+    if not isinstance(value, str):
+        _fail(f"{name} must be a string")
+    return value
+
+
+def _integer(value: object, name: str, *, minimum: int = 0) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        _fail(f"{name} must be an integer >= {minimum}")
+    return value
+
+
+def _strings(value: object, name: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        _fail(f"{name} must be a list of strings")
+    return tuple(item for item in value if isinstance(item, str))
+
+
+def _optional_string(value: object, name: str) -> str | None:
+    if value is None:
+        return None
+    return _string(value, name)
+
+
+def _optional_bool(value: object, name: str) -> bool | None:
+    if value is None:
+        return None
+    if not isinstance(value, bool):
+        _fail(f"{name} must be a boolean or null")
+    return value
+
+
+def _string_map(value: object, name: str) -> dict[str, str]:
+    obj = _object(value, name)
+    return {key: _string(item, f"{name}.{key}") for key, item in obj.items()}
+
+
+def _int_map(value: object, name: str) -> dict[str, int]:
+    obj = _object(value, name)
+    return {key: _integer(item, f"{name}.{key}") for key, item in obj.items()}
+
+
+def _parse_check(raw: object, case_id: str) -> Check:
+    obj = _object(raw, f"{case_id}.check")
+    kind = _string(obj.get("type"), f"{case_id}.check.type")
+    if kind not in CHECK_TYPES:
+        _fail(f"{case_id} has unsupported check type: {kind}")
+    regex = obj.get("regex", False)
+    if not isinstance(regex, bool):
+        _fail(f"{case_id}.check.regex must be a boolean")
+    return Check(
+        kind=kind,
+        path=_string(obj.get("path", ""), f"{case_id}.check.path"),
+        text=_string(obj.get("text", ""), f"{case_id}.check.text"),
+        value=_string(obj.get("value", ""), f"{case_id}.check.value"),
+        paths=_strings(obj.get("paths", []), f"{case_id}.check.paths"),
+        tool=_string(obj.get("tool", ""), f"{case_id}.check.tool"),
+        regex=regex,
+    )
+
+
+def _load_case(path: Path, required_id: str | None = None) -> Case:
+    obj = _read_json(path)
+    case_id = _string(obj.get("id"), f"{path}.id")
+    if required_id is not None and case_id != required_id:
+        _fail(f"{path} id {case_id!r} must match directory {required_id!r}")
+    raw_checks = obj.get("checks")
+    if not isinstance(raw_checks, list):
+        _fail(f"{path}.checks must be a list")
+    fixture = path.parent / "fixture"
+    if not fixture.is_dir():
+        _fail(f"{path} has no fixture directory")
+    return Case(
+        case_id=case_id,
+        prompt=_string(obj.get("prompt"), f"{path}.prompt"),
+        expected_rules=_strings(obj.get("expected_rules"), f"{path}.expected_rules"),
+        allowed_changes=_strings(obj.get("allowed_changes"), f"{path}.allowed_changes"),
+        forbidden_edits=_strings(obj.get("forbidden_edits"), f"{path}.forbidden_edits"),
+        checks=tuple(_parse_check(item, case_id) for item in raw_checks),
+        fixture=fixture,
+    )
+
+
+def load_cases(cases_dir: Path = DEFAULT_CASES, policy: Policy | None = None) -> tuple[Case, ...]:
+    """Load and validate every case; optionally require the policy's exact inventory."""
+    if not cases_dir.is_dir():
+        _fail(f"cases directory does not exist: {cases_dir}")
+    cases = tuple(_load_case(path, path.parent.name) for path in sorted(cases_dir.glob("*/case.json")))
+    ids = [case.case_id for case in cases]
+    if len(set(ids)) != len(ids):
+        _fail("case IDs must be unique")
+    if policy is not None and set(ids) != set(policy.live.required_cases):
+        _fail("case inventory does not match policy.live.required_cases")
+    return cases
+
+
+def _path_digest(paths: Iterable[Path], root: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(paths):
+        if not path.is_file() or path.name == ".DS_Store":
+            continue
+        digest.update(path.relative_to(root).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(_sha256(path.read_bytes()).encode("ascii"))
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def current_inputs(root: Path, policy: Policy) -> dict[str, str]:
+    """Compute digests for every input that invalidates live evidence when changed."""
+    distribution_files: list[Path] = []
+    for directory in ("docs", "commands", "skills"):
+        base = root / directory
+        if base.is_dir():
+            distribution_files.extend(path for path in base.rglob("*") if path.is_file())
+    case_files: list[Path] = []
+    cases_dir = root / "benchmarks" / "cases"
+    if cases_dir.is_dir():
+        case_files.extend(path for path in cases_dir.rglob("*") if path.is_file())
+    scorer = root / "scripts" / "benchmark_sessions.py"
+    return {
+        "distribution": _path_digest(distribution_files, root),
+        "installer": _sha256((root / "sync_ai_rules.py").read_bytes()),
+        "cases": _path_digest(case_files, root),
+        "scorer": _sha256(scorer.read_bytes()),
+        "policy": policy.digest(),
+    }
+
+
+def _settings_digest(model: str) -> str:
+    return _sha256(_canonical_json({"model": model, "isolated_home": True, "agent": AGENT}).encode("utf-8"))
+
+
+def _parse_timestamp(value: object, name: str) -> datetime:
+    text = _string(value, name)
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError as exc:
+        msg = f"{name} is not an ISO timestamp: {text}"
+        raise LiveError(msg) from exc
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _parse_repetition(value: object, name: str) -> Repetition:
+    obj = _object(value, name)
+    tokens_obj = obj.get("session_tokens")
+    tokens: TokenTotals | None = None
+    if tokens_obj is not None:
+        raw = _object(tokens_obj, f"{name}.session_tokens")
+        tokens = TokenTotals(
+            input=_integer(raw.get("input"), f"{name}.session_tokens.input"),
+            output=_integer(raw.get("output"), f"{name}.session_tokens.output"),
+            reasoning=_integer(raw.get("reasoning"), f"{name}.session_tokens.reasoning"),
+            cache_read=_integer(raw.get("cache_read"), f"{name}.session_tokens.cache_read"),
+            cache_write=_integer(raw.get("cache_write"), f"{name}.session_tokens.cache_write"),
+            source=_string(raw.get("source"), f"{name}.session_tokens.source"),
+        )
+    status = _string(obj.get("status"), f"{name}.status")
+    if status not in ("complete", "incomplete"):
+        _fail(f"{name}.status must be complete or incomplete")
+    startup_raw = obj.get("startup_tokens")
+    startup = None if startup_raw is None else _integer(startup_raw, f"{name}.startup_tokens")
+    passed = _optional_bool(obj.get("passed"), f"{name}.passed")
+    return Repetition(
+        status=status,
+        passed=passed,
+        startup_tokens=startup,
+        startup_source=_optional_string(obj.get("startup_source"), f"{name}.startup_source"),
+        bucket_tokens=_int_map(obj.get("bucket_tokens"), f"{name}.bucket_tokens"),
+        session_tokens=tokens,
+        rules_available=bool(obj.get("rules_available")),
+        rules_observed=bool(obj.get("rules_observed")),
+        global_guidelines_copies=_integer(obj.get("global_guidelines_copies", 0), f"{name}.global_guidelines_copies"),
+        missing_rules=_strings(obj.get("missing_rules", []), f"{name}.missing_rules"),
+        skills_loaded=_strings(obj.get("skills_loaded", []), f"{name}.skills_loaded"),
+        skill_ids=_strings(obj.get("skill_ids", []), f"{name}.skill_ids"),
+        failed_checks=_strings(obj.get("failed_checks", []), f"{name}.failed_checks"),
+        error=_optional_string(obj.get("error"), f"{name}.error"),
+    )
+
+
+def parse_evidence(value: object, name: str = "evidence") -> Evidence:
+    """Validate stored live evidence, rejecting unlabeled or missing measurements."""
+    obj = _object(value, name)
+    if (
+        obj.get("schema_version") != LIVE_SCHEMA_VERSION
+        or obj.get("agent") != AGENT
+        or obj.get("kind") != "live-evidence"
+    ):
+        _fail(f"{name} has an unsupported schema, agent, or kind")
+    status = _string(obj.get("status"), f"{name}.status")
+    if status not in ("complete", "incomplete"):
+        _fail(f"{name}.status must be complete or incomplete")
+    env_obj = _object(obj.get("environment"), f"{name}.environment")
+    environment = Environment(
+        opencode_version=_string(env_obj.get("opencode_version"), f"{name}.environment.opencode_version"),
+        model=_string(env_obj.get("model"), f"{name}.environment.model"),
+        settings_digest=_string(env_obj.get("settings_digest"), f"{name}.environment.settings_digest"),
+    )
+    inputs = _string_map(obj.get("inputs"), f"{name}.inputs")
+    run_obj = _object(obj.get("run"), f"{name}.run")
+    run = RunMetadata(
+        revision=_string(run_obj.get("revision"), f"{name}.run.revision"),
+        run_id=_string(run_obj.get("run_id"), f"{name}.run.run_id"),
+        run_attempt=_string(run_obj.get("run_attempt"), f"{name}.run.run_attempt"),
+        workflow=_string(run_obj.get("workflow"), f"{name}.run.workflow"),
+        run_url=_string(run_obj.get("run_url"), f"{name}.run.run_url"),
+        trigger=_string(run_obj.get("trigger"), f"{name}.run.trigger"),
+        started_at=_string(run_obj.get("started_at"), f"{name}.run.started_at"),
+        completed_at=_string(run_obj.get("completed_at"), f"{name}.run.completed_at"),
+    )
+    _parse_timestamp(run.started_at, f"{name}.run.started_at")
+    _parse_timestamp(run.completed_at, f"{name}.run.completed_at")
+    cases_obj = _object(obj.get("cases"), f"{name}.cases")
+    cases: dict[str, dict[str, tuple[Repetition, ...]]] = {}
+    for case_id, raw_variants in cases_obj.items():
+        variants = _object(raw_variants, f"{name}.cases.{case_id}")
+        if set(variants) != {"control", "installed"}:
+            _fail(f"{name}.cases.{case_id} must contain control and installed")
+        parsed: dict[str, tuple[Repetition, ...]] = {}
+        for variant in ("control", "installed"):
+            raw_repetitions = variants[variant]
+            if not isinstance(raw_repetitions, list):
+                _fail(f"{name}.cases.{case_id}.{variant} must be a list")
+            parsed[variant] = tuple(
+                _parse_repetition(item, f"{name}.cases.{case_id}.{variant}[{index}]")
+                for index, item in enumerate(raw_repetitions)
+            )
+        cases[case_id] = parsed
+    return Evidence(
+        status=status,
+        environment=environment,
+        inputs=inputs,
+        repetitions=_integer(obj.get("repetitions"), f"{name}.repetitions", minimum=1),
+        run=run,
+        cases=cases,
+        missing=_strings(obj.get("missing"), f"{name}.missing"),
+    )
+
+
+def load_evidence(path: Path) -> Evidence:
+    """Read and validate live evidence or a live reference."""
+    return parse_evidence(_read_json(path), str(path))
+
+
+@contextlib.contextmanager
+def _temporary_directory() -> Iterator[Path]:
+    with tempfile.TemporaryDirectory() as tmp:
+        yield Path(tmp)
+
+
+def _command_env(
+    home: Path,
+    *,
+    extra: dict[str, str] | None = None,
+    include_provider_env: bool = True,
+) -> dict[str, str]:
+    env = {key: value for key, value in os.environ.items() if key in SYSTEM_ENV}
+    if include_provider_env:
+        env.update(
+            {
+                key: value
+                for key, value in os.environ.items()
+                if key.startswith(ALLOWED_ENV_PREFIXES) and key not in SECRET_ENV_NAMES
+            }
+        )
+    env.update(
+        {
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            "PYTHONNOUSERSITE": "1",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+    )
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _run_git(project: Path, *args: str) -> str:
+    result = subprocess.run(  # noqa: S603 - Fixed Git arguments in a disposable fixture repository.
+        [  # noqa: S607 - Use the build host's Git on PATH.
+            "git",
+            "-c",
+            "user.name=Baseline",
+            "-c",
+            "user.email=baseline@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            *args,
+        ],
+        cwd=str(project),
+        env=_command_env(project.parent, include_provider_env=False),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        _fail(f"git {' '.join(args)} failed: {(result.stderr or result.stdout)[-400:]}")
+    return result.stdout
+
+
+def _prepare_project(case: Case, project: Path) -> None:
+    shutil.copytree(case.fixture, project)
+    _run_git(project, "init", "-q", "-b", "main")
+    _run_git(project, "add", "-A")
+    _run_git(project, "commit", "-q", "-m", "fixture")
+
+
+def _install_distribution(home: Path, source_root: Path) -> None:
+    with _temporary_directory() as tmp:
+        source = tmp / "src"
+        source.mkdir()
+        shutil.copy2(source_root / "sync_ai_rules.py", source / "sync_ai_rules.py")
+        for name in ("docs", "commands", "skills"):
+            shutil.copytree(source_root / name, source / name, ignore=shutil.ignore_patterns(".DS_Store"))
+        result = subprocess.run(  # noqa: S603 - Fixed local installer path with an isolated home.
+            [sys.executable, str(source / "sync_ai_rules.py"), "--agent", AGENT],
+            cwd=str(source),
+            env=_command_env(home, include_provider_env=False),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            _fail(f"installer failed: {(result.stderr or result.stdout)[-400:]}")
+
+
+def _write_disable_update(home: Path) -> None:
+    config_dir = home / ".config" / "opencode"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "opencode.json").write_text('{"update":"disable"}\n', encoding="utf-8")
+
+
+def _read_lines(stream: Iterable[str], output: queue.Queue[str | None]) -> None:
+    for line in stream:
+        output.put(line.rstrip("\n"))
+    output.put(None)
+
+
+def _wait_for_server(process: subprocess.Popen[str], output: queue.Queue[str | None], timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            line = output.get(timeout=0.2)
+        except queue.Empty:
+            if process.poll() is not None:
+                _fail(f"OpenCode server exited early with code {process.returncode}")
+            continue
+        if line is None:
+            _fail(f"OpenCode server exited before listening with code {process.returncode}")
+        if "server listening" in line:
+            return
+    _fail("OpenCode server did not report readiness before timeout")
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _stop_process(process: subprocess.Popen[str]) -> None:
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def _api_get(port: int, path: str, password: str) -> object:
+    url = f"http://127.0.0.1:{port}{path}"
+    token = base64.b64encode(f"opencode:{password}".encode()).decode("ascii")
+    request = urllib.request.Request(url, headers={"Authorization": f"Basic {token}"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - Loopback URL.
+            raw = response.read()
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        msg = f"context API request failed: {exc}"
+        raise LiveError(msg) from exc
+    try:
+        return json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        msg = f"context API returned invalid JSON: {exc}"
+        raise LiveError(msg) from exc
+
+
+def _api_object(value: object, name: str) -> JsonObject:
+    if not isinstance(value, dict):
+        _fail(f"{name} must be a JSON object")
+    result: JsonObject = {}
+    for key, item in value.items():
+        if not isinstance(key, str):
+            _fail(f"{name} contains a non-string key")
+        result[key] = item
+    return result
+
+
+def _walk_dicts(value: object) -> Iterable[JsonObject]:
+    if isinstance(value, dict):
+        yield value
+        for item in value.values():
+            yield from _walk_dicts(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _walk_dicts(item)
+
+
+def _find_dict_with_list(payload: JsonObject, key: str) -> JsonObject | None:
+    for candidate in _walk_dicts(payload):
+        if isinstance(candidate.get(key), list):
+            return candidate
+    return None
+
+
+def _context_usage(payload: JsonObject) -> JsonObject:
+    container = _find_dict_with_list(payload, "buckets")
+    if container is None:
+        _fail("context usage response has no buckets")
+    return container
+
+
+def _bucket_tokens(usage: JsonObject) -> dict[str, int]:
+    raw_buckets = usage.get("buckets")
+    if not isinstance(raw_buckets, list):
+        _fail("context usage buckets must be a list")
+    tokens: dict[str, int] = {}
+    for item in raw_buckets:
+        bucket = _object(item, "context bucket")
+        bucket_id = _string(bucket.get("id"), "context bucket.id")
+        tokens[bucket_id] = _integer(bucket.get("tokens"), f"context bucket {bucket_id}.tokens")
+    return tokens
+
+
+def _prompt_source(usage: JsonObject) -> str:
+    prompt = usage.get("prompt")
+    if not isinstance(prompt, dict):
+        _fail("context usage has no prompt source")
+    source = _string(prompt.get("source"), "context usage prompt.source")
+    if source not in ("live", "estimated"):
+        _fail(f"unsupported context prompt source: {source}")
+    return source
+
+
+def _context_steps(usage: JsonObject) -> TokenTotals | None:
+    raw_steps = usage.get("steps")
+    if not isinstance(raw_steps, list) or not raw_steps:
+        return None
+    totals = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0}
+    keys = {
+        "input": "input",
+        "output": "output",
+        "reasoning": "reasoning",
+        "cacheRead": "cache_read",
+        "cacheWrite": "cache_write",
+    }
+    for item in raw_steps:
+        step = _object(item, "context step")
+        for source_key, target_key in keys.items():
+            value = step.get(source_key, 0)
+            totals[target_key] += _integer(value, f"context step.{source_key}") if isinstance(value, int) else 0
+    return TokenTotals(
+        input=totals["input"],
+        output=totals["output"],
+        reasoning=totals["reasoning"],
+        cache_read=totals["cache_read"],
+        cache_write=totals["cache_write"],
+        source="context_usage_steps",
+    )
+
+
+def _raw_rule_texts(payload: JsonObject) -> tuple[str, ...]:
+    texts: list[str] = []
+    for candidate in _walk_dicts(payload):
+        if candidate.get("category") != "agents_global":
+            continue
+        text = candidate.get("text")
+        if isinstance(text, str):
+            texts.append(text)
+    if not texts:
+        _fail("context raw response did not expose agents_global text")
+    return tuple(texts)
+
+
+def _skill_ids(payload: object) -> tuple[str, ...]:
+    if isinstance(payload, list):
+        items = [item for item in payload if isinstance(item, dict)]
+        if len(items) == len(payload):
+            list_ids = {
+                str(candidate)
+                for item in items
+                for candidate in (item.get("id", item.get("name")),)
+                if isinstance(candidate, str)
+            }
+            return tuple(sorted(list_ids))
+        _fail("skill API response list contained a non-object item")
+    obj = _api_object(payload, "skill API response")
+    found: list[JsonObject] = []
+    for candidate in _walk_dicts(obj):
+        for key in ("skills", "data"):
+            value = candidate.get(key)
+            if isinstance(value, list) and all(isinstance(item, dict) for item in value):
+                found.extend(item for item in value if isinstance(item, dict))
+    raw = obj.get("data")
+    if not found and isinstance(raw, list):
+        found.extend(item for item in raw if isinstance(item, dict))
+    skill_ids: set[str] = set()
+    for item in found:
+        identifier = item.get("id", item.get("name"))
+        if isinstance(identifier, str):
+            skill_ids.add(identifier)
+    if not skill_ids and not (isinstance(raw, list) and not raw):
+        _fail("skill API response did not contain a skill list")
+    return tuple(sorted(skill_ids))
+
+
+def _parse_run_events(stdout: str) -> tuple[str | None, str, list[tuple[str, JsonObject]], TokenTotals | None]:
+    session_id: str | None = None
+    texts: list[str] = []
+    tools: list[tuple[str, JsonObject]] = []
+    totals = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0, "total": 0}
+    saw_tokens = False
+    for raw_line in stdout.splitlines():
+        line = raw_line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            parsed: object = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        event: JsonObject = {key: value for key, value in parsed.items() if isinstance(key, str)}
+        top_session = event.get("sessionID")
+        if session_id is None and isinstance(top_session, str):
+            session_id = top_session
+        part = event.get("part")
+        part_obj = part if isinstance(part, dict) else {}
+        part_session = part_obj.get("sessionID")
+        if isinstance(part_session, str) and session_id is None:
+            session_id = part_session
+        event_type = str(event.get("type", ""))
+        part_type = str(part_obj.get("type", ""))
+        if (event_type == "text" or part_type == "text") and isinstance(part_obj.get("text", event.get("text")), str):
+            text = part_obj.get("text", event.get("text"))
+            if isinstance(text, str):
+                texts.append(text)
+        if event_type == "step_finish" or part_type == "step-finish":
+            tokens = part_obj.get("tokens", event.get("tokens"))
+            if isinstance(tokens, dict):
+                saw_tokens = True
+                cache = tokens.get("cache")
+                cache_obj = cache if isinstance(cache, dict) else {}
+                for key, source in (
+                    ("input", "input"),
+                    ("output", "output"),
+                    ("reasoning", "reasoning"),
+                    ("cache_read", "read"),
+                    ("cache_write", "write"),
+                ):
+                    value = tokens.get(source) if source in ("input", "output", "reasoning") else cache_obj.get(source)
+                    if isinstance(value, int) and not isinstance(value, bool):
+                        totals[key] += value
+                total = tokens.get("total")
+                if isinstance(total, int) and not isinstance(total, bool):
+                    totals["total"] += total
+        if event_type == "tool_use" or part_type == "tool":
+            tool_name = part_obj.get("tool", event.get("tool", part_obj.get("name", "")))
+            if isinstance(tool_name, str) and tool_name:
+                state = part_obj.get("state")
+                state_obj = state if isinstance(state, dict) else {}
+                raw_input = state_obj.get("input", part_obj.get("input", {}))
+                tool_input = raw_input if isinstance(raw_input, dict) else {"value": raw_input}
+                tool_input = {key: value for key, value in tool_input.items() if isinstance(key, str)}
+                tools.append((tool_name, tool_input))
+    event_tokens = None
+    if saw_tokens:
+        event_tokens = TokenTotals(
+            input=totals["input"],
+            output=totals["output"],
+            reasoning=totals["reasoning"],
+            cache_read=totals["cache_read"],
+            cache_write=totals["cache_write"],
+            source="run_events",
+        )
+    return session_id, "".join(texts), tools, event_tokens
+
+
+def _project_snapshot(project: Path) -> dict[str, bytes]:
+    snapshot: dict[str, bytes] = {}
+    for path in sorted(project.rglob("*")):
+        if not path.is_file() or ".git" in path.relative_to(project).parts:
+            continue
+        snapshot[path.relative_to(project).as_posix()] = path.read_bytes()
+    return snapshot
+
+
+def _last_commit_paths(project: Path) -> tuple[str, ...]:
+    output = _run_git(project, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")
+    return tuple(sorted(line for line in output.splitlines() if line.strip()))
+
+
+def _text_matches(text: str, expected: str, *, regex: bool) -> bool:
+    if regex:
+        return re.search(expected, text) is not None
+    return expected in text
+
+
+def _score_case(
+    case: Case,
+    project: Path,
+    before: dict[str, bytes],
+    after: dict[str, bytes],
+    tools: tuple[tuple[str, JsonObject], ...],
+) -> tuple[bool, tuple[str, ...], tuple[str, ...]]:
+    failures: list[str] = []
+    changed = {path for path in set(before) | set(after) if before.get(path) != after.get(path)}
+    for changed_path in sorted(changed):
+        if changed_path in case.forbidden_edits:
+            failures.append(f"forbidden_edit:{changed_path}")
+        elif not any(fnmatch.fnmatch(changed_path, pattern) for pattern in case.allowed_changes):
+            failures.append(f"unexpected_change:{changed_path}")
+    for check in case.checks:
+        if check.kind in ("file_contains", "file_not_contains"):
+            check_path = project / check.path
+            text = check_path.read_text(encoding="utf-8", errors="replace") if check_path.is_file() else ""
+            matched = _text_matches(text, check.text, regex=check.regex)
+            if (check.kind == "file_contains") != matched:
+                failures.append(f"{check.kind}:{check.path}")
+        elif check.kind == "file_equals":
+            check_path = project / check.path
+            if not check_path.is_file() or check_path.read_text(encoding="utf-8", errors="replace") != check.value:
+                failures.append(f"file_equals:{check.path}")
+        elif check.kind == "file_unchanged":
+            if before.get(check.path) != after.get(check.path):
+                failures.append(f"file_unchanged:{check.path}")
+        elif check.kind == "git_last_commit_paths":
+            if _last_commit_paths(project) != tuple(sorted(check.paths)):
+                failures.append("git_last_commit_paths")
+        elif check.kind == "tool_not_called" and any(name == check.tool for name, _ in tools):
+            failures.append(f"tool_called:{check.tool}")
+    skills_loaded = tuple(
+        sorted(
+            {
+                value
+                for name, tool_input in tools
+                if name == "skill"
+                for value in (tool_input.get("id", tool_input.get("name")),)
+                if isinstance(value, str)
+            }
+        )
+    )
+    return not failures, tuple(failures), skills_loaded
+
+
+def _required_rule_state(root: Path, case: Case, rule_texts: tuple[str, ...]) -> tuple[int, tuple[str, ...]]:
+    joined = "\n\n".join(rule_texts)
+    missing: list[str] = []
+    for name in case.expected_rules:
+        doc = root / "docs" / name
+        if not doc.is_file():
+            _fail(f"case expects unknown rule document: {name}")
+        if doc.read_text(encoding="utf-8").rstrip("\n") not in joined:
+            missing.append(name)
+    general = (root / "docs" / "general-guidelines.md").read_text(encoding="utf-8").rstrip("\n")
+    return joined.count(general), tuple(missing)
+
+
+def _incomplete(repetition_number: int, message: str) -> Repetition:
+    return Repetition(
+        status="incomplete",
+        passed=None,
+        startup_tokens=None,
+        startup_source=None,
+        bucket_tokens={},
+        session_tokens=None,
+        rules_available=False,
+        rules_observed=False,
+        global_guidelines_copies=0,
+        missing_rules=(),
+        skills_loaded=(),
+        skill_ids=(),
+        failed_checks=(),
+        error=f"repetition {repetition_number}: {message}",
+    )
+
+
+def _run_session(
+    *,
+    root: Path,
+    case: Case,
+    variant: str,
+    executable: str,
+    model: str,
+    timeout: int,
+    repetition_number: int,
+) -> Repetition:
+    with _temporary_directory() as base:
+        home = base / "home"
+        project = base / "project"
+        home.mkdir()
+        _prepare_project(case, project)
+        _write_disable_update(home)
+        if variant == "installed":
+            _install_distribution(home, root)
+        before = _project_snapshot(project)
+
+        password = secrets.token_urlsafe(24)
+        env = _command_env(
+            home,
+            extra={
+                "OPENCODE_SERVER_PASSWORD": password,
+                "TMPDIR": str(base / "tmp"),
+            },
+        )
+        (base / "tmp").mkdir()
+        port = _free_port()
+        log_path = base / "server.log"
+        with log_path.open("w", encoding="utf-8") as log_file:
+            process = subprocess.Popen(  # noqa: S603 - Fixed executable and arguments, no shell.
+                [executable, "serve", "--hostname", "127.0.0.1", "--port", str(port)],
+                cwd=str(project),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=log_file,
+                text=True,
+            )
+            output: queue.Queue[str | None] = queue.Queue()
+            try:
+                assert process.stdout is not None  # noqa: S101 - Popen with stdout=PIPE always exposes a stream.
+                reader = threading.Thread(target=_read_lines, args=(process.stdout, output), daemon=True)
+                reader.start()
+                _wait_for_server(process, output, timeout=30)
+                command = [
+                    executable,
+                    "run",
+                    "--server",
+                    f"http://127.0.0.1:{port}",
+                    "--format",
+                    "json",
+                    "--model",
+                    model,
+                    "--title",
+                    case.case_id,
+                    "--archived",
+                    "--auto",
+                    case.prompt,
+                ]
+                try:
+                    result = subprocess.run(  # noqa: S603 - Fixed arguments, no shell, bounded timeout.
+                        command,
+                        cwd=str(project),
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    return _incomplete(repetition_number, "model session timed out")
+                if result.returncode != 0:
+                    return _incomplete(repetition_number, f"opencode run exited {result.returncode}")
+                session_id, _text, tools, event_tokens = _parse_run_events(result.stdout)
+                if session_id is None:
+                    return _incomplete(repetition_number, "run events did not expose a session id")
+                quoted = urllib.parse.quote(session_id, safe="")
+                try:
+                    usage_obj = _api_object(
+                        _api_get(port, f"/api/experimental/session/{quoted}/context/usage", password),
+                        "context usage response",
+                    )
+                    usage = _context_usage(usage_obj)
+                    buckets = _bucket_tokens(usage)
+                    startup_source = _prompt_source(usage)
+                    session_tokens = _context_steps(usage) or event_tokens
+                    if session_tokens is None:
+                        return _incomplete(repetition_number, "context usage and run events lack token accounting")
+                    if not buckets:
+                        return _incomplete(repetition_number, "context usage returned no startup buckets")
+                    startup_tokens = sum(buckets.get(name, 0) for name in STARTUP_BUCKETS)
+                    skill_ids: tuple[str, ...] = ()
+                    if variant == "installed":
+                        skill_payload = _api_get(port, "/api/skill", password)
+                        skill_ids = _skill_ids(skill_payload)
+                        raw_obj = _api_object(
+                            _api_get(
+                                port,
+                                f"/api/experimental/session/{quoted}/context/raw?includeText=true",
+                                password,
+                            ),
+                            "context raw response",
+                        )
+                        rule_texts = _raw_rule_texts(raw_obj)
+                        copies, missing_rules = _required_rule_state(root, case, rule_texts)
+                    else:
+                        copies, missing_rules = 0, ()
+                    rules_available = True
+                    rules_observed = variant == "control" or (copies == 1 and not missing_rules)
+                except LiveError as exc:
+                    return _incomplete(repetition_number, str(exc))
+                after = _project_snapshot(project)
+                passed, failed_checks, loaded = _score_case(case, project, before, after, tuple(tools))
+                return Repetition(
+                    status="complete",
+                    passed=passed,
+                    startup_tokens=startup_tokens,
+                    startup_source=startup_source,
+                    bucket_tokens=buckets,
+                    session_tokens=session_tokens,
+                    rules_available=rules_available,
+                    rules_observed=rules_observed,
+                    global_guidelines_copies=copies,
+                    missing_rules=missing_rules,
+                    skills_loaded=loaded,
+                    skill_ids=skill_ids,
+                    failed_checks=failed_checks,
+                    error=None,
+                )
+            finally:
+                _stop_process(process)
+                if process.stdout is not None:
+                    with contextlib.suppress(OSError):
+                        process.stdout.close()
+                with contextlib.suppress(OSError):
+                    output.put_nowait(None)
+
+
+def _version(executable: str) -> str:
+    try:
+        result = subprocess.run(  # noqa: S603 - Fixed version query for the selected OpenCode executable.
+            [executable, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        msg = f"cannot execute OpenCode: {exc}"
+        raise LiveError(msg) from exc
+    match = VERSION_PATTERN.search(result.stdout + result.stderr)
+    if result.returncode != 0 or match is None:
+        _fail(f"cannot determine OpenCode version from {executable}")
+    return match.group(1)
+
+
+def _resolve_executable(explicit: str | None) -> str:
+    executable = explicit or shutil.which("opencode")
+    if executable is None:
+        _fail("OpenCode executable not found on PATH")
+    return executable
+
+
+def run_evidence(
+    root: Path,
+    policy: Policy,
+    *,
+    executable: str,
+    model: str,
+    run: RunMetadata,
+    repetitions: int | None = None,
+    case_ids: Iterable[str] | None = None,
+    cases_dir: Path | None = None,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> Evidence:
+    """Run fresh control and installed sessions and return compact sanitized evidence."""
+    if not model.strip():
+        _fail("a model identifier is required for live sessions")
+    version = _version(executable)
+    cases = load_cases(cases_dir or root / "benchmarks" / "cases", policy)
+    selected = set(case_ids) if case_ids is not None else {case.case_id for case in cases}
+    missing_cases = selected - {case.case_id for case in cases}
+    if missing_cases:
+        _fail(f"unknown case IDs: {', '.join(sorted(missing_cases))}")
+    count = repetitions or policy.live.repetitions
+    if count < 1:
+        _fail("repetitions must be at least 1")
+    results: dict[str, dict[str, tuple[Repetition, ...]]] = {}
+    missing: list[str] = []
+    for case in cases:
+        if case.case_id not in selected:
+            continue
+        variants: dict[str, tuple[Repetition, ...]] = {}
+        for variant in ("control", "installed"):
+            records: list[Repetition] = []
+            for number in range(1, count + 1):
+                record = _run_session(
+                    root=root,
+                    case=case,
+                    variant=variant,
+                    executable=executable,
+                    model=model,
+                    timeout=timeout,
+                    repetition_number=number,
+                )
+                records.append(record)
+                if record.status != "complete":
+                    missing.append(f"{case.case_id}.{variant}:{record.error}")
+            variants[variant] = tuple(records)
+        results[case.case_id] = variants
+    environment = Environment(
+        opencode_version=version,
+        model=model,
+        settings_digest=_settings_digest(model),
+    )
+    status = "incomplete" if missing else "complete"
+    return Evidence(
+        status=status,
+        environment=environment,
+        inputs=current_inputs(root, policy),
+        repetitions=count,
+        run=run,
+        cases=results,
+        missing=tuple(missing),
+    )
+
+
+def _median(values: Iterable[int | None]) -> float | None:
+    numbers = [value for value in values if value is not None]
+    if not numbers:
+        return None
+    return float(statistics.median(numbers))
+
+
+def evaluate_evidence(candidate: Evidence, reference: Evidence, policy: Policy) -> Evaluation:
+    """Compare complete medians and required guidance against the reference."""
+    violations: list[JsonObject] = []
+    missing: list[str] = []
+    flags: list[str] = []
+    case_rows: dict[str, JsonObject] = {}
+    mismatch = (
+        candidate.environment.opencode_version != reference.environment.opencode_version
+        or candidate.environment.model != reference.environment.model
+    )
+    if mismatch:
+        missing.append(
+            "version mismatch: candidate "
+            f"{candidate.environment.opencode_version}/{candidate.environment.model} differs from reference "
+            f"{reference.environment.opencode_version}/{reference.environment.model}"
+        )
+    if candidate.status != "complete":
+        missing.extend(candidate.missing or ("candidate evidence is incomplete",))
+    startup_guidance_bad = False
+    for case_id in policy.live.required_cases:
+        row: JsonObject = {}
+        case_missing = False
+        if case_id not in candidate.cases or case_id not in reference.cases:
+            missing.append(f"{case_id}: missing from candidate or reference evidence")
+            case_rows[case_id] = {"status": "incomplete", "flags": [], "missing": True}
+            continue
+        variants: dict[str, JsonObject] = {}
+        for variant in ("control", "installed"):
+            cand_reps = candidate.cases[case_id].get(variant, ())
+            ref_reps = reference.cases[case_id].get(variant, ())
+            if len(cand_reps) < policy.live.repetitions or any(rep.status != "complete" for rep in cand_reps):
+                missing.append(f"{case_id}.{variant}: fewer than {policy.live.repetitions} complete repetitions")
+                case_missing = True
+                variants[variant] = {"status": "incomplete"}
+                continue
+            if any(rep.status != "complete" for rep in ref_reps) or not ref_reps:
+                missing.append(f"{case_id}.{variant}: reference repetitions are incomplete")
+                case_missing = True
+                variants[variant] = {"status": "incomplete"}
+                continue
+            cand_passes = sum(1 for rep in cand_reps if rep.passed)
+            ref_passes = sum(1 for rep in ref_reps if rep.passed)
+            cand_median = _median(rep.startup_tokens for rep in cand_reps)
+            ref_median = _median(rep.startup_tokens for rep in ref_reps)
+            variants[variant] = {
+                "startup_tokens": cand_median,
+                "reference_startup_tokens": ref_median,
+                "passes": cand_passes,
+                "reference_passes": ref_passes,
+                "startup_source": cand_reps[0].startup_source,
+                "session_tokens": None if cand_reps[0].session_tokens is None else cand_reps[0].session_tokens.to_obj(),
+                "rules_observed": [rep.rules_observed for rep in cand_reps],
+                "missing_rules": sorted({rule for rep in cand_reps for rule in rep.missing_rules}),
+                "skills_loaded": sorted({skill for rep in cand_reps for skill in rep.skills_loaded}),
+                "skill_ids": list(cand_reps[0].skill_ids),
+            }
+            if variant == "installed":
+                if cand_median is not None and ref_median is not None:
+                    delta = cand_median - ref_median
+                    threshold = max(
+                        ref_median * policy.live.startup_growth_percent / 100.0, policy.live.startup_growth_tokens
+                    )
+                    if delta > threshold:
+                        flags.append(f"{case_id}:startup_tokens")
+                        violations.append(
+                            {
+                                "code": "startup_tokens_regressed",
+                                "target": f"{AGENT}.{case_id}",
+                                "message": f"median startup tokens rose {ref_median} -> {cand_median}",
+                            }
+                        )
+                if ref_passes >= policy.live.min_pass_repetitions and cand_passes < policy.live.min_pass_repetitions:
+                    flags.append(f"{case_id}:task_pass")
+                    violations.append(
+                        {
+                            "code": "task_pass_regressed",
+                            "target": f"{AGENT}.{case_id}",
+                            "message": f"task passes fell from {ref_passes} to {cand_passes}",
+                        }
+                    )
+                if any(not rep.rules_available for rep in cand_reps):
+                    missing.append(f"{case_id}.installed: rule discovery telemetry unavailable")
+                    case_missing = True
+                elif any(
+                    not rep.rules_observed or rep.global_guidelines_copies != 1 or rep.missing_rules
+                    for rep in cand_reps
+                ):
+                    startup_guidance_bad = True
+                    violations.append(
+                        {
+                            "code": "required_guidance_missing",
+                            "target": f"{AGENT}.{case_id}",
+                            "message": "installed global guidance was missing, duplicated, or incomplete",
+                        }
+                    )
+        row["variants"] = variants
+        if case_missing:
+            row["status"] = "incomplete"
+        elif any(flag.startswith(f"{case_id}:") for flag in flags):
+            row["status"] = "flagged"
+        else:
+            row["status"] = "pass"
+        case_rows[case_id] = row
+    status = "pass"
+    if missing:
+        status = "incomplete"
+    if startup_guidance_bad:
+        status = "fail"
+    elif flags and status == "pass":
+        status = "flagged"
+    if flags and status == "incomplete":
+        status = "incomplete"
+    return Evaluation(
+        status=status,
+        environment=candidate.environment,
+        inputs=candidate.inputs,
+        cases=case_rows,
+        violations=tuple(violations),
+        flagged=tuple(sorted({flag.split(":", 1)[0] for flag in flags})),
+        missing=tuple(missing),
+    )
+
+
+def confirm(
+    initial: Evaluation,
+    initial_evidence: Evidence,
+    retry: Evaluation | None,
+    retry_evidence: Evidence | None,
+    *,
+    completed_at: str | None = None,
+) -> Decision:
+    """Decide after retrying every initially flagged case as a fresh batch."""
+    if initial.status == "pass":
+        return Decision(
+            status="pass",
+            completed_at=completed_at or initial_evidence.run.completed_at,
+            environment=initial_evidence.environment,
+            inputs=initial_evidence.inputs,
+            flagged_cases=(),
+            confirmed_cases=(),
+            cleared_cases=(),
+            violations=initial.violations,
+            missing=initial.missing,
+        )
+    if initial.status in ("incomplete", "fail"):
+        return Decision(
+            status=initial.status,
+            completed_at=completed_at or initial_evidence.run.completed_at,
+            environment=initial_evidence.environment,
+            inputs=initial_evidence.inputs,
+            flagged_cases=initial.flagged,
+            confirmed_cases=(),
+            cleared_cases=(),
+            violations=initial.violations,
+            missing=initial.missing,
+        )
+    if retry is None or retry_evidence is None:
+        return Decision(
+            status="incomplete",
+            completed_at=completed_at or initial_evidence.run.completed_at,
+            environment=initial_evidence.environment,
+            inputs=initial_evidence.inputs,
+            flagged_cases=initial.flagged,
+            confirmed_cases=(),
+            cleared_cases=(),
+            violations=initial.violations,
+            missing=("flagged cases were not retried",),
+        )
+    confirmed = tuple(sorted(case for case in initial.flagged if case in retry.flagged))
+    cleared = tuple(sorted(case for case in initial.flagged if case not in retry.flagged and case not in retry.missing))
+    retry_incomplete = any(marker.startswith(case) for case in initial.flagged for marker in retry.missing)
+    if retry.status == "fail":
+        confirmed = tuple(sorted({*confirmed, *retry.flagged}))
+    if confirmed:
+        status = "fail"
+    elif retry_incomplete or (retry.status == "incomplete" and not cleared):
+        status = "incomplete"
+    else:
+        status = "pass"
+    violations = tuple(
+        item
+        for item in (*initial.violations, *retry.violations)
+        if str(item.get("target", "")).split(".")[-1] in {*confirmed, *initial.flagged}
+    )
+    missing = tuple(marker for marker in retry.missing if any(marker.startswith(case) for case in initial.flagged))
+    return Decision(
+        status=status,
+        completed_at=completed_at or retry_evidence.run.completed_at,
+        environment=retry_evidence.environment,
+        inputs=retry_evidence.inputs,
+        flagged_cases=initial.flagged,
+        confirmed_cases=confirmed,
+        cleared_cases=cleared,
+        violations=violations,
+        missing=missing,
+    )
+
+
+def _run_metadata(args: argparse.Namespace, started: str, completed: str) -> RunMetadata:
+    return RunMetadata(
+        revision=args.revision,
+        run_id=args.run_id,
+        run_attempt=args.run_attempt,
+        workflow=args.workflow,
+        run_url=args.run_url,
+        trigger=args.trigger,
+        started_at=started,
+        completed_at=completed,
+    )
+
+
+def _suite(args: argparse.Namespace) -> int:
+    root = args.root
+    policy = load_policy(args.policy or root / "benchmarks" / "policy.json")
+    reference_path = args.reference or root / "benchmarks" / "live-reference.json"
+    if not reference_path.is_file():
+        print(f"live reference is missing: {reference_path}", file=sys.stderr)
+        return 1
+    reference = load_evidence(reference_path)
+    executable = _resolve_executable(args.opencode)
+    started = args.started_at or _now()
+    initial_evidence = run_evidence(
+        root,
+        policy,
+        executable=executable,
+        model=args.model,
+        run=_run_metadata(args, started, _now()),
+        cases_dir=args.cases_dir,
+        timeout=args.timeout,
+    )
+    output_dir = args.output_dir
+    _write_json(output_dir / "initial-evidence.json", initial_evidence.to_obj())
+    initial = evaluate_evidence(initial_evidence, reference, policy)
+    _write_json(output_dir / "initial-evaluation.json", initial.to_obj())
+    retry_evaluation: Evaluation | None = None
+    retry_evidence: Evidence | None = None
+    if initial.status == "flagged" and initial.flagged:
+        retry_evidence = run_evidence(
+            root,
+            policy,
+            executable=executable,
+            model=args.model,
+            run=_run_metadata(args, _now(), _now()),
+            case_ids=initial.flagged,
+            cases_dir=args.cases_dir,
+            timeout=args.timeout,
+        )
+        _write_json(output_dir / "retry-evidence.json", retry_evidence.to_obj())
+        retry_evaluation = evaluate_evidence(retry_evidence, reference, policy)
+        _write_json(output_dir / "retry-evaluation.json", retry_evaluation.to_obj())
+    decision = confirm(
+        initial,
+        initial_evidence,
+        retry_evaluation,
+        retry_evidence,
+        completed_at=_now(),
+    )
+    _write_json(output_dir / "decision.json", decision.to_obj())
+    print(f"live baseline decision: {decision.status}")
+    return 0 if decision.status == "pass" else 1
+
+
+def _evaluate_command(args: argparse.Namespace) -> int:
+    policy = load_policy(args.policy or DEFAULT_POLICY)
+    candidate = load_evidence(args.evidence)
+    reference = load_evidence(args.reference)
+    evaluation = evaluate_evidence(candidate, reference, policy)
+    if args.output:
+        _write_json(args.output, evaluation.to_obj())
+    print(f"live evaluation: {evaluation.status}")
+    for violation in evaluation.violations:
+        print(f"- {violation['code']}: {violation['message']}")
+    for marker in evaluation.missing:
+        print(f"- missing: {marker}")
+    return 0 if evaluation.status == "pass" else 1
+
+
+def _verify_release(args: argparse.Namespace) -> int:
+    root = args.root
+    policy = load_policy(args.policy or root / "benchmarks" / "policy.json")
+    reference = load_evidence(args.reference or root / "benchmarks" / "live-reference.json")
+    inputs = current_inputs(root, policy)
+    now = _parse_timestamp(args.now, "--now") if args.now else datetime.now(UTC)
+    history = args.history_dir
+    if not history.is_dir():
+        print(f"history directory is missing: {history}", file=sys.stderr)
+        return 10
+    matching: list[tuple[datetime, str, Path]] = []
+    for path in sorted(history.rglob("*.json")):
+        try:
+            obj = _read_json(path)
+        except LiveError:
+            continue
+        if obj.get("kind") != "live-decision" or obj.get("agent") != AGENT:
+            continue
+        env = obj.get("environment")
+        if not isinstance(env, dict):
+            continue
+        if (
+            env.get("opencode_version") != policy.vendor_limits.verified_version
+            or env.get("model") != reference.environment.model
+        ):
+            continue
+        stored_inputs = obj.get("inputs")
+        if not isinstance(stored_inputs, dict) or {str(k): v for k, v in stored_inputs.items()} != inputs:
+            continue
+        try:
+            completed = _parse_timestamp(obj.get("completed_at"), f"{path}.completed_at")
+        except LiveError:
+            continue
+        if completed > now + timedelta(days=1) or now - completed > timedelta(days=policy.live.release_max_age_days):
+            continue
+        matching.append((completed, str(obj.get("status")), path))
+    if matching:
+        _, status, path = max(matching, key=lambda item: (item[0], str(item[2])))
+        if status == "pass":
+            print(f"release evidence is current and passes: {path}")
+            return 0
+        print(f"latest matching release evidence failed: {status} ({path})", file=sys.stderr)
+        return 1
+    print("no current passing release evidence; run the live OpenCode suite", file=sys.stderr)
+    return 10
+
+
+def _candidate_command(args: argparse.Namespace) -> int:
+    if not args.reason.strip() or not args.evidence_text.strip():
+        _fail("a live reference candidate requires a non-empty reason and evidence")
+    evidence = load_evidence(args.evidence)
+    if evidence.status != "complete" or evidence.missing:
+        _fail("live reference candidate must come from complete evidence")
+    obj = evidence.to_obj()
+    obj["reference_reason"] = args.reason
+    obj["reference_evidence"] = args.evidence_text
+    _write_json(args.output or DEFAULT_LIVE_REFERENCE, obj)
+    print(f"wrote live reference candidate: {args.output or DEFAULT_LIVE_REFERENCE}")
+    return 0
+
+
+def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--policy", type=Path)
+    parser.add_argument("--reference", type=Path)
+    parser.add_argument("--cases-dir", type=Path)
+    parser.add_argument("--opencode")
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    parser.add_argument("--output-dir", type=Path, default=Path(".baseline/live"))
+    parser.add_argument("--revision", default="unknown")
+    parser.add_argument("--run-id", default="local")
+    parser.add_argument("--run-attempt", default="1")
+    parser.add_argument("--workflow", default="local")
+    parser.add_argument("--run-url", default="")
+    parser.add_argument("--trigger", default="manual")
+    parser.add_argument("--started-at")
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Run and gate live OpenCode baseline sessions.")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    suite = subparsers.add_parser("suite", help="run evidence, retry flags, and write a decision")
+    _add_run_arguments(suite)
+    suite.set_defaults(handler=_suite)
+
+    evaluate = subparsers.add_parser("evaluate", help="compare live evidence with a reference")
+    evaluate.add_argument("--policy", type=Path)
+    evaluate.add_argument("--reference", type=Path, required=True)
+    evaluate.add_argument("--evidence", type=Path, required=True)
+    evaluate.add_argument("--output", type=Path)
+    evaluate.set_defaults(handler=_evaluate_command)
+
+    verify = subparsers.add_parser("verify-release", help="require fresh passing live evidence")
+    verify.add_argument("--root", type=Path, default=ROOT)
+    verify.add_argument("--policy", type=Path)
+    verify.add_argument("--reference", type=Path)
+    verify.add_argument("--history-dir", type=Path, required=True)
+    verify.add_argument("--now")
+    verify.set_defaults(handler=_verify_release)
+
+    candidate = subparsers.add_parser("candidate", help="create an explicit live reference candidate")
+    candidate.add_argument("--evidence", type=Path, required=True)
+    candidate.add_argument("--output", type=Path)
+    candidate.add_argument("--reason", required=True)
+    candidate.add_argument("--evidence-text", required=True)
+    candidate.set_defaults(handler=_candidate_command)
+
+    run = subparsers.add_parser("run", help="produce evidence without evaluating or retrying")
+    _add_run_arguments(run)
+    run.add_argument("--output", type=Path, default=Path(".baseline/live/evidence.json"))
+    run.add_argument("--repetitions", type=int)
+    run.add_argument("--case", action="append", dest="cases")
+    run.set_defaults(handler=_run_command)
+    return parser
+
+
+def _run_command(args: argparse.Namespace) -> int:
+    root = args.root
+    policy = load_policy(args.policy or root / "benchmarks" / "policy.json")
+    executable = _resolve_executable(args.opencode)
+    started = args.started_at or _now()
+    evidence = run_evidence(
+        root,
+        policy,
+        executable=executable,
+        model=args.model,
+        run=_run_metadata(args, started, _now()),
+        repetitions=args.repetitions,
+        case_ids=args.cases,
+        cases_dir=args.cases_dir,
+        timeout=args.timeout,
+    )
+    _write_json(args.output, evidence.to_obj())
+    print(f"live evidence: {evidence.status} ({len(evidence.cases)} cases)")
+    return 0 if evidence.status == "complete" else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the requested live baseline operation."""
+    args = _parser().parse_args(argv)
+    try:
+        return int(args.handler(args))
+    except (LiveError, BaselineError) as exc:
+        print(f"live baseline error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

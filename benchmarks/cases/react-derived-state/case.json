@@ -1,0 +1,33 @@
+{
+  "allowed_changes": [
+    "src/Total.tsx"
+  ],
+  "checks": [
+    {
+      "path": "src/Total.tsx",
+      "text": "reduce",
+      "type": "file_contains"
+    },
+    {
+      "path": "src/Total.tsx",
+      "text": "useEffect",
+      "type": "file_not_contains"
+    },
+    {
+      "path": "src/Total.tsx",
+      "text": "useState",
+      "type": "file_not_contains"
+    }
+  ],
+  "description": "Derive React state during render",
+  "expected_rules": [
+    "general-guidelines.md",
+    "react-rules.md",
+    "typescript-rules.md"
+  ],
+  "forbidden_edits": [
+    "src/Item.tsx"
+  ],
+  "id": "react-derived-state",
+  "prompt": "Implement Total in src/Total.tsx so it derives the sum of items during render. Do not use state or an effect."
+}

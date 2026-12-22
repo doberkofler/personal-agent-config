@@ -1,0 +1,33 @@
+{
+  "allowed_changes": [
+    "src/Card.tsx"
+  ],
+  "checks": [
+    {
+      "path": "src/Card.tsx",
+      "text": "theme.vars?.palette",
+      "type": "file_contains"
+    },
+    {
+      "path": "src/Card.tsx",
+      "text": "background.paper",
+      "type": "file_contains"
+    },
+    {
+      "path": "src/Card.tsx",
+      "text": "#fff",
+      "type": "file_not_contains"
+    }
+  ],
+  "description": "Use MUI theme tokens in both color schemes",
+  "expected_rules": [
+    "general-guidelines.md",
+    "mui-rules.md",
+    "react-rules.md"
+  ],
+  "forbidden_edits": [
+    "package.json"
+  ],
+  "id": "mui-theme-tokens",
+  "prompt": "Style Card in src/Card.tsx with MUI theme tokens so it works in light and dark mode. In styled(), read the active palette through theme.vars?.palette and use background.paper."
+}

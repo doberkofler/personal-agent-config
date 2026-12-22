@@ -6,12 +6,22 @@ Preserve each agent's built-in prompt.
 
 ## 1. Measure the baseline
 
-- [ ] Capture a versioned reference and test installed content for all four agents on every change.
-- [ ] Enforce regression checks in both Git hooks, CI, and release builds.
-- [ ] Run ten repeatable tasks in fresh sessions and track loading, token use, adherence, and outcomes.
-- [ ] Publish trends, flag missing runs, and test that deliberate regressions block releases.
+**Scope:** OpenCode only. Claude Code, Codex, and Pi baselines are postponed.
 
-**Done when:** The [acceptance tests](baseline-ci-plan.md#acceptance-tests) pass and section 4 can reuse the same checks.
+- [x] Capture a versioned OpenCode reference and test installed content on every change.
+  Global rules start at 57,538 bytes and skill metadata at 2,574 bytes.
+- [x] Enforce OpenCode offline regression checks in both Git hooks, CI, and release builds.
+- [x] Add ten repeatable OpenCode tasks with a live runner for startup tokens, rule discovery,
+  adherence, and outcomes.
+- [x] Publish trends, flag missing runs, retain sanitized history, and block releases on
+  stale, incomplete, or confirmed live regressions.
+- [ ] Run the live OpenCode suite with approved provider credentials and commit the reviewed
+  `benchmarks/live-reference.json` candidate.
+- [ ] Extend baseline measurement, reference tracking, and live adapters to Claude Code, Codex,
+  and Pi.
+
+**Done when:** The [OpenCode acceptance tests](baseline-ci-plan.md#acceptance-tests) pass, a
+reviewed live reference is committed, and section 4 can reuse the same checks for each agent.
 
 ## 2. Correct the existing rules and documentation
 
@@ -87,7 +97,7 @@ Cover the installer, release scripts, helpers, and tests on supported Python ver
 - [x] Enable strict mypy and additional checks for `Any`, unreachable code, stale ignores, redundant casts,
   strict equality, missing overrides, and unused awaitables.
 - [x] Fix violations. Keep exceptions narrow, documented, and checked for staleness.
-- [x] Document `python -m scripts.verify_python` and use it in the pre-commit hook, CI, and release workflow.
+- [x] Document `python -m scripts.verify` and use it in the pre-commit hook, CI, and release workflow.
 - [ ] Confirm the first GitHub Actions run passes after pushing the workflow.
 - [x] Verify that missing tools, skipped required checks, and deliberate formatting, lint, type, or test failures
   produce a nonzero exit.
@@ -96,9 +106,10 @@ Cover the installer, release scripts, helpers, and tests on supported Python ver
 
 ## Checks for every change
 
+- Baseline coverage is OpenCode-only until the remaining agent adapters are implemented.
 - Keep commits independently usable. Protect user-owned files and add regression tests for behavior changes.
 - Verify version-sensitive claims against primary sources. Distinguish potential risks from observed failures.
-- Run `python -m scripts.verify_python` and `git diff --check`.
+- Run `./verify.sh`.
 - Update `PROVENANCE.md` when changing rules, commands, adopted skills, or distribution behavior.
 - After distribution changes, sync and run `python3 sync_ai_rules.py --check`.
   Require both integrity and synchronization to report `ok`.
