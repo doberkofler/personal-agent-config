@@ -151,7 +151,9 @@ The [launcher](scripts/opencode_profile.py) uses `--standalone` and a temporary 
 It preserves personal text around the managed block and links other configuration entries to their originals.
 This requires symlink support. Settings and resources remain shared; avoid editing configuration in this session.
 The launcher removes the temporary directory on normal exit. It makes no project or installer changes.
-See the [delivery checks, startup estimates and limitations](benchmarks/opencode-profiles.md).
+In the [DeepSeek Flash comparison](benchmarks/opencode-profiles.md#deepseek-flash-results), selective profiles passed
+38/39 tasks and used 48.4% fewer total tokens than the pinned reference.
+This comparison includes earlier rule changes. Use profiles when the task's scope is known and stable.
 
 ### Trust and update model
 
@@ -316,9 +318,7 @@ The runner checkpoints sanitized metrics after each session in `.baseline/profil
 It writes `evaluation.json` alongside them. It never schedules a retry or writes a release decision.
 Flags are unconfirmed. Compare a complete run offline with:
 
-```bash
-python -m scripts.compare_profiles .baseline/profiles/<run>/evidence.json
-```
+`python -m scripts.compare_profiles .baseline/profiles/<run>/evidence.json`
 
 ### Usage, budgets and release evidence
 
@@ -332,8 +332,8 @@ output, so estimates can differ from actual provider billing.
 A suite reuses a fresh passing matching decision when inputs, model, and OpenCode version are
 unchanged. Matching incomplete runs checkpoint after every session and resume only complete
 sessions when inputs, model, and OpenCode version still match; remove `.baseline/quick` or
-`.baseline/live` to force new sessions. Completed local runs are archived as sanitized records
-under `.baseline/local-history`; usage reporting scans that archive and current evidence
+`.baseline/live` to force new sessions. Completed ordinary runs are archived as sanitized records
+under `.baseline/local-history`; usage reporting scans that archive, profile runs and current evidence
 without double-counting identical copies. Before launching each session, the runner checks
 `OPENCODE_BENCHMARK_BUDGET_USD` (defaults: quick and single case 0.25, full 1.00) and
 `OPENCODE_BENCHMARK_DAILY_BUDGET_USD` (default 2.00), using conservative peak cost and a UTC

@@ -1,6 +1,7 @@
 # Personal Agent Configuration — TODO
 
-**Next:** Calibrate the expanded [OpenCode baseline](baseline-ci-plan.md) when inference is authorized.
+**Next:** Keep [OpenCode profiles](benchmarks/opencode-profiles.md) opt-in for known, stable tasks.
+The ordinary full distribution still needs its own fresh release evidence before publication.
 Keep `docs/general-guidelines.md` fully loaded in every session across OpenCode, Claude Code, Codex, and Pi.
 Preserve each agent's built-in prompt.
 
@@ -72,8 +73,11 @@ Use skills for optional expertise.
   including earlier tool results. Reject missing, late, duplicated or substituted standards.
 - [x] Offer explicit OpenCode session scopes that preserve the full default outside a selected session.
   Verify new files, direct patches, shell edits and rollback with the installed CLI.
-- [ ] Calibrate the selected scopes with real model behavior separately from ordinary global release evidence.
+- [x] [Calibrate the selected scopes with DeepSeek Flash](benchmarks/opencode-profiles.md#deepseek-flash-results)
+  separately from ordinary global release evidence.
   Keep unknown edit ordering incomplete and check for task changes outside the selected scopes.
+- [ ] Check how the [left-join scorer](benchmarks/cases/sql-left-join/case.json) handles equivalent SQL joins.
+  Preserve the measured result and require evidence of correct unmatched-row behavior before revising the scorer.
 - [ ] Verify discovery, overrides, and size limits for each supported agent version.
 - [ ] Configure project-wide standards through OpenCode `instructions`, Claude Code `@` imports,
   and project `AGENTS.md` files for Codex and Pi.
@@ -81,8 +85,8 @@ Use skills for optional expertise.
   Test new files and shell edits. Check actual framework usage before applying React or MUI rules.
 - [x] Allow TypeScript, React, and MUI guidance to load together in OpenCode.
   Keep Oracle coding standards separate from the `oracle-local` database workflow.
-- [ ] Repeat the baseline tasks under the same conditions. Compare token use, rule loading, adherence,
-  and task outcomes. Resolve regressions before retiring existing coverage.
+- [x] Repeat the 13 OpenCode tasks against the pinned reference. Compare token use, rule loading,
+  adherence and task outcomes. Keep full coverage as the default for changing or uncertain work.
 
 **Done when:** All four agents load the full global guidelines under default limits without truncation.
 Unrelated sessions omit specialized rule bodies. Relevant tasks receive mandatory guidance before editing.
