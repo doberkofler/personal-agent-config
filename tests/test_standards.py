@@ -28,6 +28,17 @@ class ProvenanceTests(unittest.TestCase):
     def test_every_skill_and_document_is_covered(self) -> None:
         self.assertEqual([], validators.provenance_errors())
 
+    def test_examples_require_provenance_and_index_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            example = root / "docs/rule-examples/guide.md"
+            example.parent.mkdir(parents=True)
+            example.write_text("# Guide\n", encoding="utf-8")
+            for name in ("README.md", "PROVENANCE.md"):
+                (root / name).write_text("# Title\n", encoding="utf-8")
+            self.assertIn("guide.md", validators.provenance_errors(root)[0])
+            self.assertIn("docs/rule-examples/guide.md", validators.readme_index_errors(root)[0])
+
 
 class ReadmeIndexTests(unittest.TestCase):
     def test_every_distributed_file_is_indexed(self) -> None:

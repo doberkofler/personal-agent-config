@@ -1,5 +1,8 @@
 # SQL & PL/SQL Coding Standards
 
+For naming, standalone procedures, control flow, errors and query layout, see the optional
+[SQL and PL/SQL examples](rule-examples/sql-plsql.md) beside this rules file.
+
 ## File Naming Conventions
 
 | File Type                              | Extension |
@@ -39,6 +42,8 @@ Require scope and a meaningful primary identifier. Add other markers only to res
 
 ### Parameter suffixes (`IN` is the default)
 
+Declare `OUT` and `IN OUT` explicitly. The suffix alone does not set the parameter mode.
+
 | Suffix   | Direction |
 | -------- | --------- |
 | _(none)_ | `IN`      |
@@ -48,21 +53,7 @@ Require scope and a meaningful primary identifier. Add other markers only to res
 ### Private Subprogram Suffix
 
 Reserve a trailing `_` as the sole privacy marker. Append it to every function and procedure
-declared only in the package body, including forward declarations:
-
-```sql
--- Public (declared in spec and body)
-FUNCTION get_account_balance
-	( p_account_id accounts.account_id%TYPE )
-	RETURN NUMBER;
-
--- Private (body only)
-FUNCTION get_account_balance_
-	( p_account_id accounts.account_id%TYPE )
-	RETURN NUMBER;
-PROCEDURE validate_credit_
-	( p_account_id accounts.account_id%TYPE );
-```
+declared only in the package body, including forward declarations.
 
 ### Naming Rules
 
@@ -107,15 +98,7 @@ Never use `r1` — use a descriptive name.
 
 ### Collection Type
 
-Use `_tt` suffix for collection ("table") types:
-
-```sql
-TYPE account_tt IS TABLE OF accounts%ROWTYPE;
-l_accounts account_tt;
-l_new_accounts account_tt;
-l_old_accounts account_tt;
-```
-
+Use the `_tt` suffix for collection ("table") types.
 Distinguish collection subtypes only when necessary:
 
 - `_aatt` — associative array
@@ -132,11 +115,7 @@ TYPE address IS RECORD (...);            -- acceptable when unambiguous
 
 ### Schema-Level Object Type
 
-Use `_ot` suffix:
-
-```sql
-CREATE OR REPLACE TYPE customer_ot AS OBJECT (...);
-```
+Use the `_ot` suffix.
 
 ### Schema-Level Collection Type
 
@@ -284,32 +263,8 @@ END my_package;
 
 ### Standalone Procedure/Function Structure
 
-For standalone `.prc` / `.fnc` files the same section discipline applies, collapsed into a single unit:
-
-```sql
-CREATE OR REPLACE
-PROCEDURE format_account
-	( p_account_id  accounts.account_id%TYPE
-	, p_result_out  OUT VARCHAR2 )
-IS
-	k_missing_id CONSTANT pls_integer := -20042;
-
-	PROCEDURE validate_
-		( p_id IN accounts.account_id%TYPE )
-	IS
-	BEGIN
-		IF p_id IS NULL THEN
-			raise_application_error(k_missing_id, 'Account ID is required');
-		END IF;
-	END validate_;
-BEGIN
-	validate_(p_account_id);
-	p_result_out := 'Account: ' || p_account_id;
-END format_account;
-/
-```
-
-**Rules:**
+For standalone `.prc` / `.fnc` files, keep the same section discipline in a single unit.
+Use `CREATE OR REPLACE`, named `END` statements and a final `/` on its own line.
 
 - Declaration block order: constants → types → variables → cursors → local subprograms.
 - Local subprograms within a standalone unit also follow the trailing `_` private naming convention.
@@ -342,32 +297,11 @@ PROCEDURE do_stuff_rather_long_name
 
 ### Variable Assignments
 
-Use one statement per line, spaces around operators and aligned assignments. Prefer initialization at declaration:
-
-```sql
--- Bad
-l_firstname := 'Dimitri'; l_lastname := 'Papadopoulos';
-l_firstname:='Dimitri';
-
--- Good
-l_firstname := 'Dimitri';
-l_lastname  := 'Papadopoulos';
-
--- Preferred: assign at declaration
-l_firstname employees.firstname%TYPE := 'Dimitri';
-```
+Use one statement per line, spaces around operators and aligned assignments. Prefer initialization at declaration.
 
 ### Multi-Line Statements
 
-Indent continuation lines. Each parameter on its own line when formal layout is required:
-
-```sql
-upload_sales
-	( p_company_id
-	, p_last_year_date
-	, p_rollup_type
-	, p_total );
-```
+Indent continuation lines. For formal calls, follow the declaration layout with one argument per line.
 
 ## Commenting Style
 
@@ -380,33 +314,9 @@ upload_sales
 
 ### Conditional Statements
 
-Brackets are optional — PL/SQL has `THEN` to terminate conditions:
-
-```sql
--- Bad
-IF ((x = 1) AND (y = 2)) THEN
-
--- Good
-IF (x = 1) THEN
-IF x = 1 THEN
-IF x = 1 AND y = 2 THEN
-IF (x = 1 AND y = 2) THEN
-```
-
-Boolean operators (`AND`/`OR`) go at the **start** of the line, not end:
-
-```sql
--- Bad
-IF l_active AND
-	l_balance NOT BETWEEN k_min_balance AND k_max_balance THEN
-
--- Good
-IF l_active
-AND l_balance NOT BETWEEN k_min_balance AND k_max_balance
-THEN
-```
-
-Mixed OR/AND — align bracketed conditions vertically:
+`THEN` terminates the condition. Parentheses are optional; avoid redundant nesting.
+In multiline conditions, put `AND`/`OR` at the **start** of lines and `THEN` on its own line.
+Align grouped conditions vertically:
 
 ```sql
 IF a = 1
@@ -449,60 +359,18 @@ Guard nullable inputs when `NULL` must produce `FALSE`:
 l_date_in_past := p_hiredate IS NOT NULL AND p_hiredate < SYSDATE;
 ```
 
-Apply the same guard when returning a Boolean:
-
-```sql
-FUNCTION exceeds_threshold_
-	( p_total_salary IN NUMBER )
-	RETURN BOOLEAN
-IS
-	k_salary_threshold CONSTANT NUMBER := 10000;
-BEGIN
-	RETURN p_total_salary IS NOT NULL AND p_total_salary > k_salary_threshold;
-END exceeds_threshold_;
-```
-
-Name complex conditions with Boolean variables:
-
-```sql
-l_eligible_for_raise :=
-	l_total_salary BETWEEN k_min_salary AND k_max_salary
-	AND emp_status(r_employee.empno) = k_eligible_status
-	AND l_months_employed > k_min_months;
-
-IF l_eligible_for_raise THEN
-	give_raise(r_employee.empno);
-END IF;
-```
+Apply the same guard when returning a Boolean.
+Name complex conditions with Boolean variables.
 
 ### Prefer SQL Over PL/SQL
 
-Replace procedural loops with a single SQL statement where possible to avoid repeated execution:
-
-```sql
--- Bad: one INSERT per year
-FOR i_year IN k_first_year..k_last_year LOOP
-	INSERT INTO table1
-	SELECT * FROM table2
-	WHERE  starting_year = i_year;
-END LOOP;
-
--- Good: 1 INSERT statement
-INSERT INTO table1
-SELECT * FROM table2
-WHERE  starting_year BETWEEN k_first_year AND k_last_year;
-```
+Replace procedural loops with a single SQL statement where possible to avoid repeated execution.
 
 ### Constants
 
 - Use named constants (`k_` prefix) for business thresholds, status codes and other magic literals.
 - Each constant defined in exactly one place.
 - If a variable never changes, convert it to a constant.
-
-```sql
-k_ship_express  CONSTANT VARCHAR2(10) := 'EXPRESS';
-k_ship_standard CONSTANT VARCHAR2(10) := 'STANDARD';
-```
 
 ### Variable Discipline
 
@@ -512,61 +380,22 @@ k_ship_standard CONSTANT VARCHAR2(10) := 'STANDARD';
 ### Use `%TYPE`
 
 Anchor variables and parameters corresponding to columns with `%TYPE` to document the relationship
-and track schema changes:
-
-```sql
--- Bad
-PROCEDURE format_customer
-	( p_customer_id INTEGER )
-IS
-	l_first_name  VARCHAR2(30);
-	l_last_name   VARCHAR2(30);
-
--- Good
-PROCEDURE format_customer
-	( p_customer_id customers.cst_id%TYPE )
-IS
-	l_first_name  customers.cst_first_name%TYPE;
-	l_last_name   customers.cst_last_name%TYPE;
-```
+and track schema changes.
 
 ### Use `%ROWTYPE` for Records
 
-```sql
-r_employee employees%ROWTYPE;
-```
+Anchor record declarations to their table or cursor with `%ROWTYPE`.
 
 ### Subtypes
 
-Create subtypes to document business intent, not technical detail:
-
-```sql
--- Bad subtype (just adds noise)
-SUBTYPE emp240_rtyp IS c_emp240%ROWTYPE;
-
--- Good subtype (documents business concept)
-SUBTYPE money IS stock_items.unit_price%TYPE;
-SUBTYPE room_number IS rooms.room_number%TYPE;
-```
-
+Create subtypes to document business intent. Avoid aliases that merely repeat technical details.
 Consider a dedicated package containing only standard subtypes, constants, and variable declarations.
 
 ## Exception Handling
 
 ### Prefer `raise_application_error` Over Named Exceptions
 
-Named exceptions carry no explanatory message:
-
-```sql
--- Bad: no diagnostic info
-RAISE errorpkg.fatal_error;
-
--- Good: stack trace + context
-raise_application_error
-	( errorpkg.k_fatal_error
-	, 'Credit check failed for account ' || r_acc.acc_id
-	, TRUE );
-```
+Named exceptions carry no explanatory message. Include the failing operation and safe context in errors.
 
 ### Error Code Strategy
 
@@ -580,13 +409,8 @@ Then use `k_error_code` in all `raise_application_error` calls within that packa
 
 ### Log and Raise Pattern
 
-```sql
--- Log and raise in one call via utility procedure:
-l_error_text := 'Invalid account ' || r_acc.acc_id;
-error_pkg.log_and_raise(errorpkg.k_invalid_account, l_error_text);
-```
-
-Only log at the topmost error-handling level; propagate via `raise_application_error` with `TRUE` (preserve stack).
+Log only at the topmost error handler. When logging and raising together, use a single utility call.
+Propagate via `raise_application_error` with `TRUE` to preserve the stack.
 
 ### Keep It Simple
 
@@ -596,21 +420,7 @@ Avoid separate named exceptions for failures callers handle alike. Clean up insi
 
 ### Left-Align Everything
 
-Left-align SQL clauses. This example isolates clause alignment:
-
-```sql
--- Bad (right-gutter)
-SELECT last_name, first_name
-  FROM employees
- WHERE department_id = :department_id
-   AND hire_date < SYSDATE;
-
--- Good (left-aligned)
-SELECT last_name, first_name
-FROM   employees
-WHERE  department_id = :department_id
-AND    hire_date < SYSDATE;
-```
+Left-align SQL clauses and align their operands. Indent joins and nested queries under their parent clause.
 
 ### One Expression Per Line
 
@@ -618,21 +428,10 @@ Put each projection on its own line. Align the expressions and use aligned **lea
 Apply the same comma placement to multiline argument lists, INSERT columns and VALUES.
 
 ```sql
-SELECT e.last_name
-     , c.name
-     , max(sh.salary) best_salary_ever
-FROM   employees e
-       JOIN companies c
-            ON  c.company_id = e.company_id
-       JOIN salary_history sh
-            ON  sh.employee_id = e.employee_id
-WHERE  e.hire_date > add_months(SYSDATE, -:lookback_months)
-AND    EXISTS
-       ( SELECT 1
-         FROM   some_other_table ot
-         WHERE  ot.employee_id = e.employee_id )
-GROUP BY e.last_name, c.name
-ORDER BY e.last_name, c.name;
+SELECT emp.last_name
+     , emp.first_name
+FROM   employees emp
+WHERE  emp.department_id = :department_id;
 ```
 
 ### INSERT Column List
@@ -664,33 +463,12 @@ AND    termination_date IS NULL;
 
 ### Table Aliases
 
-Use **meaningful abbreviations** based on the table name — not `a`, `b`, `c`:
-
-```sql
--- Bad
-FROM employees a JOIN companies b ON b.com_id = a.emp_com_id
-
--- Good
-FROM employees emp JOIN companies com ON com.com_id = emp.emp_com_id
-```
-
+Use **meaningful abbreviations** based on the table name (`employees emp`). Avoid arbitrary `a`, `b`, `c`.
 Consistent alias length (e.g. 3 chars) is fine; clarity is the goal.
 
 ### ANSI Join Syntax
 
-Use explicit `JOIN ... ON` syntax. Implicit comma joins are not acceptable:
-
-```sql
--- Bad (implicit join)
-FROM employees e, departments d
-WHERE d.department_id = e.department_id
-
--- Good (ANSI)
-FROM employees e
-     JOIN departments d
-          ON  d.department_id = e.department_id
-```
-
+Use explicit `JOIN ... ON` syntax. Reject implicit comma joins.
 Two spaces after `ON` so that `AND` conditions align with the `ON` column:
 
 ```sql

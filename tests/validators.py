@@ -206,7 +206,7 @@ def provenance_errors(root: Path = REPO_ROOT) -> list[str]:
             if not _mentions(text, skill.name):
                 errors.append(f"PROVENANCE.md does not cover skill: {skill.name}")
 
-    for directory, kind in (("docs", "document"), ("commands", "command")):
+    for directory, kind in (("docs", "document"), ("docs/rule-examples", "example"), ("commands", "command")):
         errors.extend(
             f"PROVENANCE.md does not cover {kind}: {path.name}"
             for path in sorted((root / directory).glob("*.md"))
@@ -216,9 +216,9 @@ def provenance_errors(root: Path = REPO_ROOT) -> list[str]:
 
 
 def distributed_files(root: Path = REPO_ROOT) -> list[Path]:
-    """Return every distributed entry point: rule, command, and skill."""
+    """Return every rule, linked example, command and skill entry point."""
     files: list[Path] = []
-    for pattern in ("docs/*.md", "commands/*.md"):
+    for pattern in ("docs/*.md", "docs/rule-examples/*.md", "commands/*.md"):
         files.extend(sorted(root.glob(pattern)))
     skills = root / "skills"
     if skills.is_dir():

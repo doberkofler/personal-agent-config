@@ -6,6 +6,7 @@ temporary fixture source tree, so they never touch the operator's configuration.
 
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
 import unittest
@@ -104,6 +105,108 @@ class EmptyInstallationTests(InstallerTestCase):
         self.assertEqual(0, self.fx.run().returncode)
         second = {agent: self.fx.rules(agent).read_bytes() for agent in harness.RULE_PATHS}
         self.assertEqual(first, second)
+
+
+class ExampleInstallationTests(InstallerTestCase):
+    def test_installed_rule_links_resolve_for_each_agent(self) -> None:
+        shutil.copytree(harness.REPO_ROOT / "docs", self.fx.src / "docs", dirs_exist_ok=True)
+        sources = {f.name: f.read_bytes() for f in (self.fx.src / "docs/rule-examples").glob("*.md")}
+        self.assertEqual({"typescript.md", "sql-plsql.md"}, sources.keys())
+        for install in ("first", "repeat"):
+            result = self.fx.run()
+            self.assertEqual(0, result.returncode, result.stderr)
+            for agent in harness.RULE_PATHS:
+                with self.subTest(agent=agent, install=install):
+                    rules = self.fx.rules(agent)
+                    block = rules.read_text(encoding="utf-8")
+                    links = set(re.findall(r"\]\(rule-examples/([a-z-]+\.md)\)", block))
+                    self.assertEqual(sources.keys(), links)
+                    for link in links:
+                        example = rules.parent / "rule-examples" / link
+                        self.assertEqual(sources[link], example.read_bytes())
+                        self.assertNotIn(sources[link].decode().splitlines()[0] + "\n", block)
+                        key = example.relative_to(self.fx.home).as_posix()
+                        self.assertEqual("example", self.fx.manifest()["files"][key]["kind"])
+        self.assertEqual(0, self.fx.run("--check").returncode)
+        self.assertEqual(0, self.fx.run("--uninstall", "--agent", "pi").returncode)
+        self.assertFalse((self.fx.rules("pi").parent / "rule-examples").exists())
+        self.assertTrue((self.fx.rules("opencode").parent / "rule-examples/typescript.md").is_file())
+        self.assertEqual(0, self.fx.run("--check").returncode)
+        self.assertEqual(0, self.fx.run("--restore", "latest").returncode)
+        self.assertEqual(0, self.fx.run("--check").returncode)
+        self.assertTrue((self.fx.rules("pi").parent / "rule-examples/typescript.md").is_file())
+
+    def test_example_ownership_and_scoped_updates(self) -> None:
+        source = self.fx.src / "docs/rule-examples/guide.md"
+        source.parent.mkdir()
+        source.write_text("first\n", encoding="utf-8")
+        installed = self.fx.rules("opencode").parent / "rule-examples/guide.md"
+        selected = ("--agent", "opencode")
+        self.assertEqual(0, self.fx.run(*selected, "--dry-run").returncode)
+        self.assertFalse(installed.exists())
+        self.assertEqual(0, self.fx.run(*selected).returncode)
+        self.assertEqual("first\n", installed.read_text(encoding="utf-8"))
+        self.assertFalse((self.fx.rules("codex").parent / "rule-examples").exists())
+        installed.unlink()
+        missing = self.fx.run("--check")
+        self.assertNotEqual(0, missing.returncode)
+        self.assertIn("missing", missing.stdout)
+        self.assertEqual(0, self.fx.run(*selected).returncode)
+        source.write_text("second\n", encoding="utf-8")
+        self.assertNotEqual(0, self.fx.run("--check").returncode)
+        self.assertEqual(0, self.fx.run(*selected).returncode)
+        self.assertEqual("second\n", installed.read_text(encoding="utf-8"))
+        installed.write_text("personal\n", encoding="utf-8")
+        self.assertNotEqual(0, self.fx.run("--check").returncode)
+        self.assertNotEqual(0, self.fx.run(*selected).returncode)
+        self.assertEqual(0, self.fx.run(*selected, "--uninstall").returncode)
+        self.assertEqual("personal\n", installed.read_text(encoding="utf-8"))
+
+    def test_retained_rules_keep_their_references(self) -> None:
+        source = self.fx.src / "docs/rule-examples/guide.md"
+        source.parent.mkdir()
+        source.write_text("first\n", encoding="utf-8")
+        self.fx.set_doc("rules.md", "See [guide](rule-examples/guide.md).\n")
+        self.assertEqual(0, self.fx.run().returncode)
+        rules = self.fx.rules("opencode")
+        rules.write_text(rules.read_text(encoding="utf-8").replace("See", "Read"), encoding="utf-8")
+        self.assertEqual(0, self.fx.run("--uninstall").returncode)
+        self.assertEqual(source.read_bytes(), (rules.parent / "rule-examples/guide.md").read_bytes())
+        self.assertFalse((self.fx.rules("codex").parent / "rule-examples").exists())
+        self.assertEqual(0, self.fx.run("--uninstall", "--force").returncode)
+        self.assertFalse((rules.parent / "rule-examples").exists())
+
+    def test_unmanaged_examples_survive_force_and_obsolete_cleanup(self) -> None:
+        source = self.fx.src / "docs/rule-examples/guide.md"
+        source.parent.mkdir()
+        source.write_text("example\n", encoding="utf-8")
+        installed = self.fx.rules("opencode").parent / "rule-examples/guide.md"
+        installed.parent.mkdir(parents=True)
+        installed.write_text("personal\n", encoding="utf-8")
+        self.assertNotEqual(0, self.fx.run("--force").returncode)
+        self.assertFalse(self.fx.rules("opencode").exists())
+        personal = installed.rename(installed.with_name("personal.md"))
+        self.assertEqual(0, self.fx.run().returncode)
+        source.unlink()
+        self.assertEqual(0, self.fx.run().returncode)
+        self.assertFalse(installed.exists())
+        self.assertEqual("personal\n", personal.read_text(encoding="utf-8"))
+
+    def test_redirected_example_directory_never_confers_ownership(self) -> None:
+        source = self.fx.src / "docs/rule-examples/guide.md"
+        source.parent.mkdir()
+        source.write_text("first\n", encoding="utf-8")
+        self.assertEqual(0, self.fx.run("--agent", "opencode").returncode)
+        directory = self.fx.rules("opencode").parent / "rule-examples"
+        moved = directory.rename(self.fx.home / "personal")
+        directory.symlink_to(moved, target_is_directory=True)
+        self.assertNotEqual(0, self.fx.run("--check").returncode)
+        self.assertNotEqual(0, self.fx.run("--restore", "latest").returncode)
+        self.assertTrue(self.fx.rules("opencode").is_file())
+        source.write_text("second\n", encoding="utf-8")
+        self.assertNotEqual(0, self.fx.run("--force").returncode)
+        self.assertEqual(0, self.fx.run("--uninstall", "--force").returncode)
+        self.assertEqual("first\n", (moved / "guide.md").read_text(encoding="utf-8"))
 
 
 class ManagedSkillTests(InstallerTestCase):

@@ -42,6 +42,7 @@ SKILL_DIRS = (
 # describes the managed layout under a temporary HOME.
 REAL_HOME_TARGETS = (
     *RULE_PATHS.values(),
+    *(path.parent / "rule-examples" for path in RULE_PATHS.values()),
     *COMMAND_DIRS.values(),
     *SKILL_DIRS,
     Path(".ai-rules"),

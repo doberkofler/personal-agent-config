@@ -24,8 +24,8 @@ directories at once and duplicate skill names across them collide:
   ~/.agents/skills   read by opencode, Codex, and Pi
   ~/.claude/skills   read by Claude Code
 
-Everything else is per-harness; there is no cross-agent standard for rules or
-commands.
+Each global rules file links to optional examples in its sibling
+``rule-examples/`` directory. These files are managed per agent.
 
 Ownership model:
 
@@ -239,6 +239,26 @@ def doc_files(repo: Path) -> list[Path]:
     if not docs.is_dir():
         sys.exit(f"no docs/ directory in {repo}")
     return sorted(p for p in docs.glob("*.md") if p.is_file())
+
+
+def example_files(repo: Path) -> list[Path]:
+    """Keep optional examples outside the startup concatenation."""
+    return sorted(p for p in (repo / "docs/rule-examples").glob("*.md") if p.is_file())
+
+
+def example_root(agent: str) -> Path:
+    """Resolve the same relative links in source and installed rules."""
+    return TARGETS[agent]["rules"].parent / "rule-examples"
+
+
+def agent_roots(agents: tuple[str, ...]) -> tuple[Path, ...]:
+    """Directories managed independently for each selected agent."""
+    return tuple(root for agent in agents for root in (TARGETS[agent]["commands"], example_root(agent)))
+
+
+def redirected_example(target: Path) -> bool:
+    """Detect links that redirect ownership outside the example directory."""
+    return target.parent.is_symlink() or target.is_symlink()
 
 
 def skill_dirs(repo: Path) -> list[Path]:
@@ -463,7 +483,7 @@ class Action:
     """A pending operation on a single destination."""
 
     op: str  # create | update | remove
-    kind: str  # rules | command | skill
+    kind: str  # rules | command | example | skill
     relative: str
     data: bytes | None = None
     note: str = ""
@@ -550,7 +570,9 @@ def plan_file_set(
     for relative in sorted(desired):
         target = abs_from_home(relative)
         entry = manifest.files.get(relative)
-        if target.is_file():
+        if kind == "example" and (redirected_example(target) or target.parent.is_file()):
+            plan.conflicts.append(Conflict(kind, relative, "unmanaged"))
+        elif target.is_file():
             if entry is None:
                 plan.conflicts.append(Conflict(kind, relative, "unmanaged"))
             elif sha256_file(target) != entry["sha256"]:
@@ -594,7 +616,9 @@ def _plan_obsolete_files(
         if relative in desired:
             continue
         target = abs_from_home(relative)
-        if not target.is_file():
+        if kind == "example" and redirected_example(target):
+            plan.kept.append((kind, relative))
+        elif not target.is_file():
             plan.unchanged.append((kind, relative))
         elif sha256_file(target) == entry["sha256"]:
             plan.actions.append(Action("remove", kind, relative, None, "obsolete"))
@@ -602,15 +626,21 @@ def _plan_obsolete_files(
             plan.kept.append((kind, relative))
 
 
-def plan_commands(repo: Path, manifest: Manifest, agents: tuple[str, ...], *, force: bool) -> Plan:
-    """Map commands to each selected agent's command directory."""
-    desired: dict[str, bytes] = {}
-    for agent in agents:
-        directory = TARGETS[agent]["commands"]
-        for source in command_files(repo):
-            desired[rel_to_home(directory / source.name)] = source.read_bytes()
-    roots = tuple(TARGETS[agent]["commands"] for agent in agents)
-    return plan_file_set(desired, manifest, "command", force=force, roots=roots)
+def agent_documents(repo: Path, agents: tuple[str, ...]) -> list[tuple[str, tuple[Path, ...], list[Path]]]:
+    """Pair each set of Markdown files with its own destination directories."""
+    return [
+        ("command", tuple(TARGETS[agent]["commands"] for agent in agents), command_files(repo)),
+        ("example", tuple(example_root(agent) for agent in agents), example_files(repo)),
+    ]
+
+
+def plan_documents(repo: Path, manifest: Manifest, agents: tuple[str, ...], *, force: bool) -> Plan:
+    """Plan commands and optional examples with the same per-file ownership checks."""
+    plans: list[Plan] = []
+    for kind, roots, sources in agent_documents(repo, agents):
+        desired = {rel_to_home(root / source.name): source.read_bytes() for root in roots for source in sources}
+        plans.append(plan_file_set(desired, manifest, kind, force=force, roots=roots))
+    return merge_plans(plans)
 
 
 def skill_payload(skill: Path) -> dict[str, bytes]:
@@ -1087,28 +1117,23 @@ def warn_opencode_skill_overrides(repo: Path, agents: tuple[str, ...]) -> None:
         print(f"    {name}")
 
 
-def print_summary(
-    plan: Plan,
-    docs: int,
-    skills: int,
-    commands: int,
-    agents: tuple[str, ...],
-) -> None:
+def print_summary(plan: Plan, repo: Path, agents: tuple[str, ...]) -> None:
     """Summarize payload counts and installation locations."""
     print()
     print("summary")
     print(f"  agents    {', '.join(agents)}")
-    print(f"  rules     {plural(docs, 'doc')} -> {len(agents)} locations")
+    print(f"  rules     {plural(len(doc_files(repo)), 'doc')} -> {len(agents)} locations")
+    print(f"  examples  {plural(len(example_files(repo)), 'file')} -> {len(agents)} locations")
     print(
-        f"  skills    {plural(skills, 'skill')} ({plural(plan.skill_files, 'file')})"
+        f"  skills    {plural(plan.skill_count, 'skill')} ({plural(plan.skill_files, 'file')})"
         f" -> {len(selected_skill_targets(agents))} locations"
     )
-    print(f"  commands  {plural(commands, 'command')} -> {len(agents)} locations")
+    print(f"  commands  {plural(len(command_files(repo)), 'command')} -> {len(agents)} locations")
 
 
 def sync_prune_roots(agents: tuple[str, ...], skill_targets: tuple[Path, ...]) -> list[tuple[Path, bool]]:
-    """Keep the top-level command and skill directories during sync."""
-    roots = [(TARGETS[agent]["commands"], False) for agent in agents]
+    """Keep the top-level payload directories during sync."""
+    roots = [(root, False) for root in agent_roots(agents)]
     roots.extend((target, False) for target in skill_targets)
     return roots
 
@@ -1124,7 +1149,7 @@ def do_sync(*, force: bool, agents: tuple[str, ...], dry_run: bool) -> int:
     plan = merge_plans(
         [
             plan_rules(repo, manifest, agents, force=force),
-            plan_commands(repo, manifest, agents, force=force),
+            plan_documents(repo, manifest, agents, force=force),
             plan_skills(repo, manifest, skill_targets, force=force),
         ]
     )
@@ -1150,13 +1175,7 @@ def do_sync(*, force: bool, agents: tuple[str, ...], dry_run: bool) -> int:
 
     if "codex" in agents:
         warn_codex_size(rules_body(repo))
-    print_summary(
-        plan,
-        len(doc_files(repo)),
-        len(skill_dirs(repo)),
-        len(command_files(repo)),
-        agents,
-    )
+    print_summary(plan, repo, agents)
     warn_opencode_skill_overrides(repo, agents)
     print(f"\nrecorded {sha} in {MANIFEST_FILE}")
     print("done.")
@@ -1171,24 +1190,28 @@ def do_sync(*, force: bool, agents: tuple[str, ...], dry_run: bool) -> int:
 def plan_uninstall(manifest: Manifest, agents: tuple[str, ...], *, force: bool) -> tuple[Plan, Manifest]:
     """Plan removals and retain records needed by other agents."""
     plan = Plan()
-    command_roots = [TARGETS[agent]["commands"] for agent in agents]
     other_agents = tuple(a for a in manifest.installed_agents if a not in agents)
     skill_roots = set(selected_skill_targets(agents)) - set(selected_skill_targets(other_agents))
     rule_keys = {rel_to_home(TARGETS[agent]["rules"]) for agent in agents}
+    remaining_blocks = _uninstall_blocks(manifest, plan, rule_keys, force=force)
+    # A locally modified block that survives uninstall still links to its examples.
+    retained_examples = {abs_from_home(key).parent / "rule-examples" for key in remaining_blocks}
+    roots = (set(agent_roots(agents)) - retained_examples) | skill_roots
 
     remaining_files: dict[str, dict[str, str]] = {}
 
     for relative, entry in sorted(manifest.files.items()):
         target = abs_from_home(relative)
-        in_scope = any(is_under(target, root) for root in command_roots) or any(
-            is_under(target, root) for root in skill_roots
-        )
-        if not in_scope:
+        if not any(is_under(target, root) for root in roots):
+            remaining_files[relative] = entry
+            continue
+        kind = entry.get("kind", "file")
+        if kind == "example" and redirected_example(target):
+            plan.kept.append((kind, relative))
             remaining_files[relative] = entry
             continue
         if not target.is_file():
             continue
-        kind = entry.get("kind", "file")
         if sha256_file(target) == entry["sha256"]:
             plan.actions.append(Action("remove", kind, relative, None, "uninstall"))
         elif force:
@@ -1197,7 +1220,6 @@ def plan_uninstall(manifest: Manifest, agents: tuple[str, ...], *, force: bool) 
             plan.kept.append((kind, relative))
             remaining_files[relative] = entry
 
-    remaining_blocks = _uninstall_blocks(manifest, plan, rule_keys, force=force)
     return plan, Manifest(repo=manifest.repo, files=remaining_files, blocks=remaining_blocks)
 
 
@@ -1263,7 +1285,7 @@ def do_uninstall(agents: tuple[str, ...], *, force: bool, dry_run: bool) -> int:
     if remaining.files or remaining.blocks:
         print("\nNOTE: locally modified content was kept and remains recorded in the manifest.")
 
-    prune_roots = [(TARGETS[agent]["commands"], True) for agent in agents]
+    prune_roots = [(root, True) for root in agent_roots(agents)]
     prune_roots.extend((target, True) for target in skill_targets)
 
     status = apply_run(plan.actions, "uninstall", prune_roots, finalize)
@@ -1278,24 +1300,32 @@ def do_uninstall(agents: tuple[str, ...], *, force: bool, dry_run: bool) -> int:
 # ---------------------------------------------------------------------------
 
 
-def do_restore(name: str) -> int:
-    """Restore the named backup or the latest available snapshot."""
+def backup_directory(name: str) -> Path:
+    """Find a named backup or the latest available snapshot."""
     if name == "latest":
         if not BACKUP_DIR.is_dir():
             sys.exit("no backups found.")
         candidates = sorted(path for path in BACKUP_DIR.iterdir() if path.is_dir())
         if not candidates:
             sys.exit("no backups found.")
-        directory = candidates[-1]
-    else:
-        directory = BACKUP_DIR / name
+        return candidates[-1]
+    directory = BACKUP_DIR / name
     if not directory.is_dir():
         sys.exit(f"backup not found: {directory}")
+    return directory
 
+
+def do_restore(name: str) -> int:
+    """Restore the named backup or the latest available snapshot."""
+    directory = backup_directory(name)
     try:
         data = json.loads((directory / "backup.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         sys.exit(f"cannot read backup {directory}: {error}")
+
+    for entry in data.get("entries", []):
+        if entry.get("kind") == "example" and redirected_example(abs_from_home(str(entry["relative"]))):
+            sys.exit(f"cannot restore through a symbolic link: {entry['relative']}")
 
     restored = 0
     for entry in data.get("entries", []):
@@ -1321,6 +1351,7 @@ def print_inventory(repo: Path) -> None:
     """Show the distribution contents available in the source tree."""
     print("inventory")
     print(f"  rules     {plural(len(doc_files(repo)), 'doc')}")
+    print(f"  examples  {plural(len(example_files(repo)), 'file')}")
     print(f"  skills    {plural(len(skill_dirs(repo)), 'skill')}")
     print(f"  commands  {plural(len(command_files(repo)), 'command')}")
 
@@ -1340,10 +1371,11 @@ def read_installed_revision() -> str:
 def desired_file_hashes(repo: Path) -> dict[str, str]:
     """Hash each source file once, including nested skill resources."""
     hashes: dict[str, str] = {}
-    for source in command_files(repo):
-        digest = sha256_file(source)
-        for agent in ALL_AGENTS:
-            hashes[rel_to_home(TARGETS[agent]["commands"] / source.name)] = digest
+    for _, roots, sources in agent_documents(repo, ALL_AGENTS):
+        for source in sources:
+            digest = sha256_file(source)
+            for root in roots:
+                hashes[rel_to_home(root / source.name)] = digest
     targets = selected_skill_targets(ALL_AGENTS)
     for skill in skill_dirs(repo):
         for relative, data in skill_payload(skill).items():
@@ -1399,7 +1431,7 @@ def check_installation(repo: Path, manifest: Manifest) -> CheckReport:
     desired_blocks = desired_block_hashes(repo)
 
     installed = manifest.installed_agents
-    roots = tuple(TARGETS[agent]["commands"] for agent in installed) + selected_skill_targets(installed)
+    roots = agent_roots(installed) + selected_skill_targets(installed)
 
     for recorded, desired in ((manifest.files, desired_files), (manifest.blocks, desired_blocks)):
         for key, entry in sorted(recorded.items()):
@@ -1416,7 +1448,9 @@ def check_installation(repo: Path, manifest: Manifest) -> CheckReport:
 def _check_recorded_paths(manifest: Manifest, report: CheckReport) -> None:
     for relative, entry in sorted(manifest.files.items()):
         target = abs_from_home(relative)
-        if not target.is_file():
+        if entry.get("kind") == "example" and redirected_example(target):
+            report.modified.append(relative)
+        elif not target.is_file():
             report.missing.append(relative)
         elif sha256_file(target) != entry["sha256"]:
             report.modified.append(relative)
@@ -1445,7 +1479,7 @@ def _check_unrecorded_paths(
         if relative in manifest.files:
             continue
         target = abs_from_home(relative)
-        if target.exists():
+        if target.exists() or target.is_symlink():
             report.unexpected.append(relative)
         elif any(is_under(target, root) for root in roots):
             report.new.append(relative)

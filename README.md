@@ -26,8 +26,9 @@ Distributes the rules in [`docs/`](docs/), plus [`commands/`](commands/) and
 | Codex | `~/.codex/AGENTS.md` | `~/.codex/prompts/` | `~/.agents/skills/` |
 | Pi | `~/.pi/agent/AGENTS.md` | `~/.pi/agent/prompts/` | reads `~/.agents/skills/` |
 
-Rules are concatenated into each agent's native single-file location. Skills are
-written to only **two** directories — `~/.agents/skills/` (read by OpenCode V2,
+The installer concatenates the six top-level rules into each agent's global file.
+Optional examples live in `rule-examples/` alongside that file and can be read on demand.
+Skills are written to only **two** directories — `~/.agents/skills/` (read by OpenCode V2,
 Codex, and Pi) and `~/.claude/skills/` (read by Claude Code) — because each
 harness scans several skills directories at once and duplicate skill names across
 them collide. OpenCode V2 officially supports `~/.agents/skills/` as a global
@@ -107,7 +108,7 @@ python3 ~/.ai-rules/src/sync_ai_rules.py --check    # revision, integrity, and s
 
 - **Repository:** installed revision compared with upstream (informational).
 - **Integrity:** local changes, missing files, and unmanaged collisions.
-- **Synchronization:** new, outdated, or obsolete rules, commands, and skill files
+- **Synchronization:** new, outdated, or obsolete rules, examples, commands, and skill files
   for installed agents, compared with the current source tree.
 
 The check exits nonzero if either required check fails or the manifest is unavailable.
@@ -164,15 +165,15 @@ The installer needs no quality tools. TypeScript examples remain documentation-o
 ### OpenCode baseline checks
 
 Continuous baseline checks currently cover **OpenCode only**. Claude Code, Codex, and Pi
-baselines are postponed; their existing installer support is unchanged.
+baselines are postponed. Installer tests cover all four agents.
 
 `python -m scripts.verify` first runs `python -m scripts.benchmark_config check` and writes
 `.baseline/report.json` plus `.baseline/report.md`. The check installs the current tree into a
 disposable home, compares it with an independent expected layout, checks required content and
 references, repeats the install, verifies user-owned rules survive, and enforces
 `benchmarks/policy.json` budgets against `benchmarks/reference.json`. The current fixed budget
-is 57,538 bytes for global rules and 2,574 bytes for skill metadata. On-demand commands and
-skill resources are reported separately. OpenCode V2.6.7 documents no global `AGENTS.md`
+is 57,538 bytes for global rules and 2,574 bytes for skill metadata. On-demand commands,
+rule examples and skill resources are reported separately. OpenCode V2.6.7 documents no global `AGENTS.md`
 truncation limit, so file size alone is not treated as truncation.
 
 Git hooks pass the staged or outgoing snapshot and its comparison revision to verification.
@@ -308,7 +309,7 @@ upstream maintenance, distribution behavior, and the release process.
 
 ### Rules (`docs/`)
 
-Concatenated in filename order into each agent's global rules file.
+The installer concatenates `docs/*.md` in filename order into each agent's global rules file.
 
 | Document | Focus |
 | --- | --- |
@@ -318,6 +319,16 @@ Concatenated in filename order into each agent's global rules file.
 | [react-rules.md](docs/react-rules.md) | React component and hook design |
 | [sql-plsql-rules.md](docs/sql-plsql-rules.md) | SQL and PL/SQL coding standards |
 | [typescript-rules.md](docs/typescript-rules.md) | Canonical TypeScript baseline and Zod validation |
+
+### Optional examples (`docs/rule-examples/`)
+
+Resolve each link relative to the global rules file. For example, OpenCode installs
+`~/.config/opencode/rule-examples/typescript.md`.
+The installer tracks each copy separately and leaves agent permissions unchanged.
+Required settings and package templates remain in the global rules.
+
+- [SQL and PL/SQL](docs/rule-examples/sql-plsql.md): standalone procedure, declarations, conditions, errors and queries.
+- [TypeScript](docs/rule-examples/typescript.md): imports, TypeDoc, JSON, storage, transport and environment validation.
 
 ### Commands (`commands/`)
 

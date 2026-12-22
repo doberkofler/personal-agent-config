@@ -9,6 +9,8 @@ Apply this baseline to language, types, runtime boundaries, modules, naming and 
 Use the accompanying Oxlint and Oxfmt rules for enforcement and the React rules for component design.
 Overrides require a local rule stating scope, replacement and reason. Keep the baseline elsewhere.
 Verify examples against the consuming project's pinned tools, lockfile, configuration and tests.
+For TypeDoc, imports, Zod, transport or environment patterns, see the optional
+[TypeScript examples](rule-examples/typescript.md) beside this rules file.
 
 ## Formatting and naming
 
@@ -211,12 +213,7 @@ TypeScript 5.7 or newer can rewrite supported relative TypeScript extensions:
 ### Shared source consumed by bundlers and Node
 
 When the same source is consumed by a bundler and by Node-compatible ESM, use JavaScript
-extensions in relative specifiers:
-
-```typescript
-export {schema} from './schema.js';
-```
-
+extensions in relative specifiers, including re-exports.
 Bundlers accept this syntax, while Node-compatible ESM requires the runtime extension.
 Validate shared source with the strictest consumer resolution rather than Bundler
 resolution alone.
@@ -236,17 +233,7 @@ and verify those declarations from representative consumer configurations.
   TypeScript types in `@param`/`@returns` tags — TypeDoc derives them from the
   signature.
 - Prefer `@returns` over `@return` for consistency with TypeDoc's canonical tag.
-
-```typescript
-/**
- * Loads a user from persistent storage.
- *
- * @param userId - Identifier of the requested user.
- * @returns The matching user.
- * @throws {@link UserNotFoundError} When no user exists for the identifier.
- */
-export const loadUser = (userId: UserId): Promise<User> => { /* ... */ };
-```
+- Use `@param name - description` and link named errors in `@throws` with `{@link ErrorName}`.
 
 ## Type Definitions
 
@@ -315,24 +302,11 @@ Select relative import specifiers from the profile that owns resolution:
 These rules apply to relative specifiers. Package imports, package subpaths, and project
 aliases are governed by package exports, package imports, or the selected resolver.
 
-```typescript
-// Bundler-owned application
-import {helper} from './helper';
-
-// Node-compatible ESM or shared bundler/Node source
-import {helper} from './helper.js';
-
-// Direct TypeScript execution or extension rewriting
-import {helper} from './helper.ts';
-
-// Package or configured alias
-import {helper} from '@application/helper';
-```
-
 ## Runtime Validation with Zod
 
 Validate all external data (API responses, parsed JSON, environment variables, queue payloads and storage)
 with a runtime schema **before domain use**. Never assert external data with `as`; assertions perform no validation.
+
 - Use `schema.parse()` when a validation failure should throw.
 - Use `schema.safeParse()` when the error branch must be handled explicitly.
 - Add `.refine()` / `.superRefine()` for domain-level constraints, not just shape.
@@ -349,81 +323,18 @@ with a runtime schema **before domain use**. Never assert external data with `as
 even if later validated.
 Validation may follow parsing; a blanket syntax ban on `JSON.parse()` cannot prove validation before use.
 
-Pass `JSON.parse()` directly into the schema by default:
-
-```typescript
-// ✅ Preferred: no unvalidated intermediate value
-const user = UserSchema.parse(JSON.parse(raw));
-
-// ✅ Preferred: explicit error branch
-const result = UserSchema.safeParse(JSON.parse(raw));
-if (!result.success) {
-	throw new Error(`Invalid shape:\n${z.prettifyError(result.error)}`, {
-		cause: result.error,
-	});
-}
-const user = result.data;
-```
-
+Pass `JSON.parse()` directly into the schema by default, e.g. `UserSchema.parse(JSON.parse(raw))`.
 Stage the parse only for reuse or separate handling of syntax and shape errors, and
-type the staged value as `unknown`:
-
-```typescript
-// ✅ Acceptable: staged and explicitly typed
-let parsed: unknown;
-try {
-	parsed = JSON.parse(raw);
-} catch (cause: unknown) {
-	throw new Error('Malformed JSON', {cause});
-}
-const user = UserSchema.parse(parsed);
-```
-
-```typescript
-// ❌ WRONG: no runtime validation
-const data = JSON.parse(raw) as User;
-
-// ❌ WRONG: the parsed value is `any`, so the later check is only partial protection
-const parsed = JSON.parse(raw);
-const user = UserSchema.parse(parsed);
-```
+type the staged value as `unknown`. Preserve caught errors as `cause` when wrapping them.
+For arbitrary JSON without a domain shape, validate with `z.json()`.
 
 A generic JSON, storage or transport helper must never return a caller-chosen type. Return `unknown`
-and let the caller validate, or accept a schema and return the schema's validated output:
-
-```typescript
-const readStoredValue = <S extends z.ZodType>(
-	key: string,
-	schema: S,
-): z.output<S> | null => {
-	const raw = storage.getItem(key);
-	if (raw === null) {
-		return null;
-	}
-	return schema.parse(JSON.parse(raw));
-};
-
-// Arbitrary JSON rather than a domain shape
-const value = z.json().parse(JSON.parse(raw));
-```
+and let the caller validate, or accept a schema `S extends z.ZodType` and return its validated `z.output<S>`.
+Handle missing storage values before parsing.
 
 ### Schema definition
 
-Derive types from schemas, never the reverse.
-
-```typescript
-import {z} from 'zod';
-
-const UserSchema = z.object({
-	id: z.uuid(),
-	name: z.string().min(1),
-	email: z.email(),
-	age: z.number().int().min(13),
-});
-
-type User = z.infer<typeof UserSchema>;
-```
-
+- Derive types from schemas with `z.infer<typeof Schema>`, never the reverse.
 - Use top-level formats such as `z.uuid()`, `z.email()`, and `z.url()`. The chained
   `z.string().uuid()` forms are deprecated.
 - Do not stack redundant constraints. `z.number().int().min(13)` already excludes zero
@@ -453,45 +364,9 @@ default and document intentional status-specific semantics, such as a no-content
 success, a protocol-signalling error status, or a health probe that reports availability
 through the status code.
 
-The pattern below is for **transport-adapter implementations**, not ordinary call sites:
-
-```typescript
-let response: Response;
-try {
-	response = await fetch(url);
-} catch (cause: unknown) {
-	throw new Error('Network request failed', {cause});
-}
-
-if (!response.ok) {
-	throw new Error(`HTTP request failed: ${response.status}`);
-}
-
-let text: string;
-try {
-	text = await response.text();
-} catch (cause: unknown) {
-	throw new Error('Response body could not be read', {cause});
-}
-
-let parsed: unknown;
-try {
-	parsed = JSON.parse(text);
-} catch (cause: unknown) {
-	throw new Error('Response contains malformed JSON', {cause});
-}
-
-const result = UserSchema.safeParse(parsed);
-if (!result.success) {
-	throw new Error(`Invalid response shape:\n${z.prettifyError(result.error)}`, {
-		cause: result.error,
-	});
-}
-return result.data;
-```
-
-- Read the body as text before parsing when body-read failure and JSON-syntax failure
-  must be distinguished; `response.json()` merges the two.
+In the adapter, include the HTTP status in failure diagnostics.
+Read the body as text before parsing when body-read failure and JSON-syntax failure
+must be distinguished; `response.json()` merges the two.
 
 ### Environment Boundary
 
@@ -499,32 +374,6 @@ Treat environment variables as untrusted strings. Read `process.env` or its equi
 configuration adapter per runtime or executable. Validate once with Zod at startup and export the parsed
 configuration for application code to import.
 
-```typescript
-import {z} from 'zod';
-
-const EnvironmentSchema = z.object({
-	DATABASE_URL: z.url(),
-	PORT: z.coerce.number().int().positive().default(3000),
-	NODE_ENV: z.enum(['development', 'production', 'test']),
-});
-
-type Environment = z.infer<typeof EnvironmentSchema>;
-
-const parseEnvironment = (source: unknown): Environment => {
-	const result = EnvironmentSchema.safeParse(source);
-
-	if (!result.success) {
-		throw new Error(`Invalid environment:\n${z.prettifyError(result.error)}`, {
-			cause: result.error,
-		});
-	}
-
-	return result.data;
-};
-
-/** Validated environment for this executable; the only reader of the environment source. */
-export const environment = parseEnvironment(process.env);
-```
 - Give each runtime or executable its own adapter: Node reads `process.env`, browser
   bundles read `import.meta.env`, and other runtimes use their own source.
 - Preserve diagnostics: put the formatted Zod output in the thrown message and retain

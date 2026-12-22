@@ -57,8 +57,9 @@ reuse the same checks for each agent.
   linting, and SQL/PLSQL guidance.
 - [x] Retain mechanical rules unless the consuming toolchain demonstrably enforces them.
   Retain design rationale, project exceptions, and requirements that tools cannot check.
-- [ ] Move long examples and templates into references. Replace heading-only references with links or explicit
-  loading instructions. Verify that references resolve after installation.
+- [x] [Classify the 52 fenced blocks](PROVENANCE.md#documents) and move 31 illustrations to linked references.
+  Keep mandatory compiler settings, package templates and SQL layout in the initial instructions.
+  Verify installed links for all four agents and read the examples through OpenCode's tools.
 
 ## 4. Load technical standards where needed
 

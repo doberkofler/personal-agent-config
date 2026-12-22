@@ -38,9 +38,10 @@ DEFAULT_CASES = ROOT / "benchmarks" / "cases"
 BLOCK_BEGIN = "<!-- BEGIN personal-agent-config (managed) -->"
 BLOCK_END = "<!-- END personal-agent-config -->"
 GLOBAL_RULES_PATH = ".config/opencode/AGENTS.md"
+EXAMPLE_DIR = ".config/opencode/rule-examples"
 COMMAND_DIR = ".config/opencode/commands"
 SKILL_DIR = ".agents/skills"
-CATEGORIES = ("global_rules", "project_rules", "skill_metadata", "commands", "skill_resources")
+CATEGORIES = ("global_rules", "project_rules", "skill_metadata", "commands", "skill_resources", "rule_examples")
 BLOCKING_CATEGORIES = ("global_rules", "skill_metadata")
 DEFAULT_LIVE = {
     "repetitions": 3,
@@ -446,7 +447,12 @@ def parse_reference(value: object, name: str = "reference") -> Reference:
     if obj.get("schema_version") != SCHEMA_VERSION or obj.get("agent") != AGENT:
         _fail(f"{name} has an unsupported schema or agent")
     expected_files = _strings(obj.get("expected_files"), f"{name}.expected_files")
-    categories = _parse_categories(obj.get("categories"), f"{name}.categories")
+    raw_categories = _object(obj.get("categories"), f"{name}.categories")
+    # Approved references predating optional examples have zero such files.
+    # New measurements must always report the category, even if it is empty.
+    if "rule_examples" not in raw_categories:
+        raw_categories["rule_examples"] = CategoryMetric("installed_on_demand", (), 0).to_obj()
+    categories = _parse_categories(raw_categories, f"{name}.categories")
     category_paths = {entry.path for category in categories.values() for entry in category.files}
     if set(expected_files) != category_paths:
         _fail(f"{name}.expected_files must list every categorized file")
@@ -539,7 +545,7 @@ def _snapshot(home: Path) -> dict[str, bytes]:
     rules = home / GLOBAL_RULES_PATH
     if rules.is_file():
         result[GLOBAL_RULES_PATH] = rules.read_bytes()
-    for root in (home / COMMAND_DIR, home / SKILL_DIR):
+    for root in (home / COMMAND_DIR, home / SKILL_DIR, home / EXAMPLE_DIR):
         if not root.is_dir():
             continue
         for path in sorted(root.rglob("*")):
@@ -606,6 +612,9 @@ def _expected_layout(source: Path) -> tuple[dict[str, bytes], dict[str, Category
     global_text = f"{BLOCK_BEGIN}\n{body}\n{BLOCK_END}\n"
     expected: dict[str, bytes] = {GLOBAL_RULES_PATH: global_text.encode("utf-8")}
 
+    for example in sorted((source / "docs/rule-examples").glob("*.md")):
+        if example.is_file():
+            expected[f"{EXAMPLE_DIR}/{example.name}"] = example.read_bytes()
     for command in sorted((source / "commands").glob("*.md")):
         if command.is_file():
             expected[f"{COMMAND_DIR}/{command.name}"] = command.read_bytes()
@@ -618,6 +627,10 @@ def _expected_layout(source: Path) -> tuple[dict[str, bytes], dict[str, Category
         "global_rules": _category("installed", [(GLOBAL_RULES_PATH, expected[GLOBAL_RULES_PATH])]),
         "project_rules": CategoryMetric("not_distributed", (), 0),
         "skill_metadata": _category("installed_derived", list(metadata.items())),
+        "rule_examples": _category(
+            "installed_on_demand",
+            [(path, data) for path, data in expected.items() if path.startswith(f"{EXAMPLE_DIR}/")],
+        ),
         "commands": _category(
             "installed_on_demand",
             [(path, data) for path, data in expected.items() if path.startswith(f"{COMMAND_DIR}/")],
@@ -787,6 +800,10 @@ def _measure_categories(snapshot: dict[str, bytes]) -> dict[str, CategoryMetric]
         "global_rules": _category("installed", global_entries),
         "project_rules": CategoryMetric("not_distributed", (), 0),
         "skill_metadata": _category("installed_derived", metadata),
+        "rule_examples": _category(
+            "installed_on_demand",
+            [(path, data) for path, data in snapshot.items() if path.startswith(f"{EXAMPLE_DIR}/")],
+        ),
         "commands": _category("installed_on_demand", command_entries),
         "skill_resources": _category("installed_on_demand", skill_entries),
     }

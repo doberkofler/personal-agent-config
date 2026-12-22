@@ -83,6 +83,30 @@ class OfflineBaselineTests(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.fx = BaselineFixture(self.root)
 
+    def test_examples_are_measured_separately_and_links_checked_after_install(self) -> None:
+        _write(self.root / "docs/other.md", "See [example](rule-examples/guide.md).\n")
+        source = self.root / "docs/rule-examples/guide.md"
+        _write(source, "# Guide\n")
+        result = benchmark_config.measure(self.root)
+        self.assertEqual((), result.checks.broken_references)
+        self.assertEqual(len(source.read_bytes()), result.categories["rule_examples"].size)
+        self.assertEqual("installed_on_demand", result.categories["rule_examples"].kind)
+        source.unlink()
+        damaged = benchmark_config.measure(self.root)
+        self.assertEqual(result.categories["global_rules"], damaged.categories["global_rules"])
+        self.assertEqual(1, len(damaged.checks.broken_references))
+
+    def test_only_historical_references_may_omit_the_examples_category(self) -> None:
+        reference, _ = self.fx.candidate()
+        legacy = reference.to_obj()
+        categories = _mapping(legacy["categories"])
+        del categories["rule_examples"]
+        self.assertEqual(reference, benchmark_config.parse_reference(legacy))
+        measurement = benchmark_config.measure(self.root).to_obj()
+        measurement["categories"] = categories
+        with self.assertRaises(benchmark_config.BaselineError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_config.parse_measurement(measurement)
+
     def test_measure_is_deterministic_and_inventories_expected_content(self) -> None:
         first = benchmark_config.measure(self.root)
         second = benchmark_config.measure(self.root)

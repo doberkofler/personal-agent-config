@@ -27,6 +27,7 @@ CATEGORY_LABELS = (
     ("project_rules", "Project rules"),
     ("commands", "Commands"),
     ("skill_resources", "Skill resources"),
+    ("rule_examples", "Rule examples"),
 )
 
 

@@ -173,9 +173,9 @@ documents maintained in this repository.
 `general-guidelines.md` distinguishes routine decisions from actions that need authorization.
 Explicit approval checkpoints in commands and skills still apply.
 
-The prose consolidation keeps all six documents in the initial managed block.
-It preserves the general guidelines and fenced examples, consolidates repeated TypeScript and lint requirements,
-and makes the leading commas and declaration-time initialization shown in the SQL examples explicit.
+The prose consolidation at `1d5e8aa` kept all six documents in the initial managed block.
+It preserved the general guidelines and fenced examples, consolidated repeated TypeScript and lint requirements,
+and made the leading commas and declaration-time initialization shown in the SQL examples explicit.
 No consuming toolchain is assumed to enforce a rule merely because the configuration guidance names it.
 
 - `general-guidelines.md`, `lint-rules.md`, `sql-plsql-rules.md`, and
@@ -183,6 +183,25 @@ No consuming toolchain is assumed to enforce a rule merely because the configura
   [`7b678ab`](https://github.com/doberkofler/personal-agent-config/commit/7b678ab04d501aa38b58ce39f54863109976525e).
 - `mui-rules.md` and `react-rules.md` first appear in repository commit
   [`9368ed0`](https://github.com/doberkofler/personal-agent-config/commit/9368ed0ededbbf1bba95a0c6ebf670eae3d0b4d2).
+- [SQL and PL/SQL examples](docs/rule-examples/sql-plsql.md) and
+  [TypeScript examples](docs/rule-examples/typescript.md) come from the corresponding local rules at `1d5e8aa`.
+  The top-level rules own the requirements, including conventions previously shown only in code.
+
+The following inventory uses one-based fenced block numbers in each source at `1d5e8aa`.
+Keep exact settings, naming alternatives, required templates and layout conventions available before editing.
+Move illustrations only when the initial instructions independently specify the behavior.
+
+| Source | In initial instructions | Optional examples |
+| --- | --- | --- |
+| TypeScript | 1 strict flags, 2 suppression, 3–6 compiler profiles | 7 shared ESM, 8 TypeDoc, 9 imports |
+| TypeScript | Validation and error handling in prose | 10 direct, 11 staged, 12 unsafe parsing, 13 storage |
+| TypeScript | Schema, transport and environment contracts in prose | 14 schema, 15 transport, 16 environment |
+| SQL names | 2 cursors, 3 records, 4 indices, 6 records, 8 shared types | 1 private names, 5 collections, 7 objects |
+| PL/SQL structure | 9 spec, 10 body, 12 signatures | 11 standalone procedure, 13 assignments, 14 calls |
+| PL/SQL flow | 17 mixed conditions, 18 cursor layout, 19 null guard | 15 parentheses, 16 operators, 20 Boolean return |
+| PL/SQL data | Naming and typing rules in prose | 21 condition, 22 insert, 23 constants, 24–25 anchors, 26 subtypes |
+| PL/SQL errors | 28 shared code, propagation and logging rules | 27 context, 29 log and raise |
+| SQL layout | Short projection, 32 insert, 33 update, 36 alignment | 30 clauses, 31 query, 34 aliases, 35 joins |
 
 Treat these files as opinionated local standards, not snapshots of vendor
 documentation. Verify version-sensitive claims against primary vendor documentation
@@ -310,6 +329,8 @@ Running `python3 sync_ai_rules.py`:
   (`<!-- BEGIN/END personal-agent-config -->`) inside each agent's native global rules
   file, replacing only that block and preserving content outside it; an existing
   rules file without the block is left intact and the block is appended;
+- copies `docs/rule-examples/*.md` beside each selected rules file under `rule-examples/`.
+  The same relative links work in source and installed rules. Each example has its own manifest entry;
 - copies each `skills/<name>/` payload file to `~/.agents/skills/` and
   `~/.claude/skills/`, omitting only a top-level `agents/` sidecar directory and
   `.DS_Store` files (a nested `agents/` directory is kept);
@@ -341,7 +362,8 @@ Every run is planned before it mutates anything:
 - if any mutation fails, the whole run is rolled back and the backup is discarded;
 - `--uninstall` removes only manifest-owned, unmodified content and preserves content
   outside the managed block; locally modified managed files are kept unless `--force`
-  is given. Shared skills remain until the last installed consumer is removed;
+  is given. A retained rules block keeps its linked examples.
+  Shared skills remain until the last installed consumer is removed;
 - `--restore [BACKUP]` restores an installer-created backup (default: latest).
 
 `--check` reports three statuses:
