@@ -140,7 +140,7 @@ Use temporary repositories with fixed initial state. Score observable output, fi
 - [x] Add one byte over budget, duplicate the global guidelines, remove a required rule, and break a skill reference.
   Each mutation fails independently and identifies the affected target.
 - [x] Verify a failing staged change and a failing outgoing branch stop their respective hooks.
-- [ ] Push a deliberate regression to a test branch and confirm GitHub reports the failure and retains its evidence.
+- [x] Push a deliberate regression to a test branch and confirm GitHub reports the failure and retains its evidence.
 - [x] Simulate a noisy run, a confirmed task regression, missing telemetry, and a model upgrade.
   Confirm each receives the specified outcome without overwriting prior results.
 - [x] Verify that raising the budget in the same change cannot silently turn a failure green.
