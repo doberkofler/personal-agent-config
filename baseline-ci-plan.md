@@ -1,8 +1,8 @@
 # Continuous baseline checks for agent configuration
 
-**Status:** Implemented for OpenCode with a pinned reference Git revision and three-way
-(control, reference, candidate) live comparisons; real provider validation and the first
-hosted GitHub workflow runs remain pending. Claude Code, Codex, and Pi are postponed. Thresholds and
+**Status:** Implemented and validated for OpenCode with a pinned reference Git revision,
+three-way (control, reference, candidate) live comparisons, a passing full DeepSeek run, and
+hosted GitHub workflow validation. Claude Code, Codex, and Pi are postponed. Thresholds and
 schedules below are the implemented defaults unless noted as future work.
 
 Catch changes that increase startup context, omit required guidance, or worsen task results.

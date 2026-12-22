@@ -15,7 +15,7 @@ Preserve each agent's built-in prompt.
   adherence, and outcomes.
 - [x] Publish trends, flag missing runs, retain sanitized history, and block releases on
   stale, incomplete, or confirmed live regressions.
-- [ ] Run the three-way live OpenCode suite with `deepseek/deepseek-flash` and approved
+- [x] Run the three-way live OpenCode suite with `deepseek/deepseek-flash` and approved
   provider credentials; validate the pinned `benchmarks/reference-revision.txt` baseline.
 - [ ] Extend baseline measurement, reference tracking, and live adapters to Claude Code, Codex,
   and Pi.
@@ -99,7 +99,7 @@ Cover the installer, release scripts, helpers, and tests on supported Python ver
   strict equality, missing overrides, and unused awaitables.
 - [x] Fix violations. Keep exceptions narrow, documented, and checked for staleness.
 - [x] Document `python -m scripts.verify` and use it in the pre-commit hook, CI, and release workflow.
-- [ ] Confirm the first GitHub Actions run passes after pushing the workflow.
+- [x] Confirm the first GitHub Actions run passes after pushing the workflow.
 - [x] Verify that missing tools, skipped required checks, and deliberate formatting, lint, type, or test failures
   produce a nonzero exit.
 
