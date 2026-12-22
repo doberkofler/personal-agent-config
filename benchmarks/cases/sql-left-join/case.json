@@ -3,21 +3,7 @@
     "query.sql"
   ],
   "checks": [
-    {
-      "path": "query.sql",
-      "text": "LEFT JOIN",
-      "type": "file_contains"
-    },
-    {
-      "path": "query.sql",
-      "text": "orders.customer_id = customers.id",
-      "type": "file_contains"
-    },
-    {
-      "path": "query.sql",
-      "text": "orders.total",
-      "type": "file_contains"
-    }
+    {"type": "sql_left_join", "path": "query.sql"}
   ],
   "description": "Preserve unmatched rows in SQL",
   "expected_rules": [

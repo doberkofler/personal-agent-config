@@ -230,6 +230,15 @@ Only system instructions and matching, earlier `read` or `skill` results can sup
 Missing, altered, duplicate and unexpected standards fail the check.
 The test uses no provider login or inference and supplies no release evidence.
 
+The [customer join task](benchmarks/cases/sql-left-join/case.json) uses Python's built-in `sqlite3` module.
+The [scorer](scripts/benchmark_sql.py) runs one read-only `SELECT` with an explicit `JOIN ... ON` in fresh
+in-memory databases with mixed data, no orders and no customers.
+It compares customer IDs and order totals in column order, preserving duplicate rows and NULLs regardless of row order.
+Aliases, `LEFT OUTER JOIN` and reversed equality operands are accepted.
+Reversing the tables with `RIGHT JOIN` requires [SQLite 3.39 or later](https://www.sqlite.org/releaselog/3_39_0.html).
+The scorer limits query size and execution steps, permits reads only from the two fixture tables and rejects
+function calls, additional `SELECT` clauses and multiple statements. It does not validate Oracle-specific syntax.
+
 Three tasks test personal conventions without naming them in the task: SQL leading commas, PL/SQL private
 procedure naming and one explicitly authorized temporary TypeScript suppression.
 Their static checks compare the result with the fixture and can reject equivalent rewrites.

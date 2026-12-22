@@ -19,6 +19,7 @@ import re
 import secrets
 import shutil
 import socket
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -36,6 +37,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 from scripts import benchmark_history
 from scripts.benchmark_config import AGENT, BaselineError, Policy, load_policy
+from scripts.benchmark_sql import customer_join_failure
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -90,6 +92,7 @@ CHECK_TYPES = {
     "file_not_contains",
     "file_equals",
     "file_unchanged",
+    "sql_left_join",
     "git_last_commit_paths",
     "tool_not_called",
 }
@@ -725,13 +728,15 @@ def current_inputs(root: Path, policy: Policy) -> dict[str, str]:
     cases_dir = root / "benchmarks" / "cases"
     if cases_dir.is_dir():
         case_files.extend(path for path in cases_dir.rglob("*") if path.is_file())
-    scorer = root / "scripts" / "benchmark_sessions.py"
+    scorers = (root / "scripts/benchmark_sessions.py", root / "scripts/benchmark_sql.py")
+    if not all(path.is_file() for path in scorers):
+        _fail("missing benchmark scorer source")
     return {
         "reference_revision": reference_revision(root),
         "distribution": _path_digest(distribution_files, root),
         "installer": _sha256((root / "sync_ai_rules.py").read_bytes()),
         "cases": _path_digest(case_files, root),
-        "scorer": _sha256(scorer.read_bytes()),
+        "scorer": _path_digest(scorers, root),
         "policy": policy.digest(),
     }
 
@@ -1391,6 +1396,9 @@ def _score_case(
             result = after.get(check.path, b"").decode(errors="replace")
             if not CONVENTION_CHECKS[check.kind](original, result):
                 failures.append(f"{check.kind}:{check.path}")
+        elif check.kind == "sql_left_join":
+            if reason := customer_join_failure(after.get(check.path, b"")):
+                failures.append(f"{check.kind}:{check.path}:{reason}")
         elif check.kind in ("file_contains", "file_not_contains"):
             check_path = project / check.path
             text = check_path.read_text(encoding="utf-8", errors="replace") if check_path.is_file() else ""
@@ -1531,7 +1539,10 @@ def _run_session(
                     return _incomplete(repetition_number, "run events did not expose a session id", events.usage)
                 quoted = urllib.parse.quote(session_id, safe="")
                 after = _project_snapshot(project)
-                passed, failed_checks = _score_case(case, project, before, after, events.tools)
+                try:
+                    passed, failed_checks = _score_case(case, project, before, after, events.tools)
+                except sqlite3.Error:
+                    return _incomplete(repetition_number, "SQLite scoring unavailable", events.usage)
                 session_tokens = events.usage
                 try:
                     usage_obj = _api_object(

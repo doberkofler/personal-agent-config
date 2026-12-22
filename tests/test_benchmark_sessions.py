@@ -7,6 +7,7 @@ import copy
 import io
 import json
 import os
+import sqlite3
 import stat
 import sys
 import tempfile
@@ -463,6 +464,24 @@ class FakeOpencodeTests(unittest.TestCase):
         rendered = json.dumps(evidence.to_obj())
         self.assertNotIn("prompt", rendered)
         self.assertNotIn("done", rendered)
+
+    def test_sqlite_setup_failure_keeps_usage_and_marks_results_incomplete(self) -> None:
+        with self._env(), patch("scripts.benchmark_sql.sqlite3.connect", side_effect=sqlite3.OperationalError):
+            batch = benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                benchmark_config.load_policy(benchmark_sessions.DEFAULT_POLICY),
+                executable=str(self.executable),
+                model="test/model",
+                run=_run_metadata(),
+                repetitions=1,
+                case_ids=("sql-left-join",),
+            )
+        self.assertEqual("incomplete", batch.status)
+        for variant, (record,) in batch.cases["sql-left-join"].items():
+            with self.subTest(variant=variant):
+                self.assertIsNone(record.passed)
+                self.assertIn("SQLite scoring unavailable", record.error or "")
+                self.assertEqual(TokenTotals(5100, 220, 15, 2, 4, "run_events"), record.session_tokens)
 
     def test_run_evidence_stops_launching_sessions_after_budget(self) -> None:
         ledger = self.root / "usage-ledger.json"
@@ -1101,6 +1120,22 @@ class EvaluationTests(unittest.TestCase):
                 benchmark_sessions.reference_revision(root)
             _write(root / "benchmarks" / "reference-revision.txt", "a" * 40 + "\n")
             self.assertEqual("a" * 40, benchmark_sessions.reference_revision(root))
+
+    def test_each_scorer_invalidates_live_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root / benchmark_sessions.REFERENCE_REVISION_FILE, "a" * 40)
+            _write(root / "sync_ai_rules.py", "installer")
+            scorers = (root / "scripts/benchmark_sessions.py", root / "scripts/benchmark_sql.py")
+            for path in scorers:
+                _write(path, "original")
+            before = benchmark_sessions.current_inputs(root, self.policy)
+            for path in scorers:
+                with self.subTest(path=path.name):
+                    _write(path, "changed")
+                    after = benchmark_sessions.current_inputs(root, self.policy)
+                    self.assertNotEqual(before["scorer"], after["scorer"])
+                    _write(path, "original")
 
     def test_verify_release_requires_current_matching_pass(self) -> None:
         policy = benchmark_config.load_policy(REPO_ROOT / "benchmarks" / "policy.json")

@@ -71,8 +71,8 @@ Load optional examples and expertise on demand.
   in isolated projects. Both local models missed mandatory guidance before some edits.
 - [x] [Verify full rule text on scripted OpenCode edit requests](tests/opencode_delivery.py)
   for new files, direct patches and shell edits. Reject missing, late, duplicated or substituted standards.
-- [ ] Check how the [left-join scorer](benchmarks/cases/sql-left-join/case.json) handles equivalent SQL joins.
-  Preserve the measured result and require evidence of correct unmatched-row behavior before revising the scorer.
+- [x] [Check customer joins with SQLite](scripts/benchmark_sql.py).
+  Verify unmatched customers, duplicate totals, NULLs and empty tables. Preserve historical scores.
 - [ ] Verify discovery, overrides, and size limits for each supported agent version.
 - [x] Keep Oracle coding standards separate from the `oracle-local` database workflow.
 - [ ] Run the 13 OpenCode tasks against the pinned reference with all six global documents.

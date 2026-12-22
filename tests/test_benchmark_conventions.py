@@ -4,8 +4,11 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from scripts import benchmark_sessions
+from scripts import benchmark_sessions, benchmark_sql
+
+CUSTOMER_JOIN = "SELECT customers.id, orders.total FROM customers LEFT JOIN orders ON orders.customer_id = customers.id"
 
 
 class ConventionTests(unittest.TestCase):
@@ -21,6 +24,76 @@ class ConventionTests(unittest.TestCase):
                 (root / extra).write_text("changed", encoding="utf-8")
             passed, failures = benchmark_sessions._score_case(case, root, before, snapshot(root), ())  # noqa: SLF001
             self.assertEqual(valid, passed, failures)
+
+    def test_customer_join_accepts_equivalent_queries(self) -> None:
+        for query in (
+            CUSTOMER_JOIN + ";",
+            (
+                "SELECT cus.id AS customer_id, ord.total AS order_total\n"
+                "FROM customers cus LEFT OUTER JOIN orders ord ON (cus.id = ord.customer_id)"
+            ),
+            (
+                "-- Keep unmatched customers\nselect c.id, o.total from customers as c\n"
+                "left /* preserve */ join orders as o on o.customer_id=c.id order by o.total desc, c.id, o.id;"
+            ),
+            'SELECT c.id AS "Join", o.total FROM customers c LEFT JOIN orders o ON c.id=o.customer_id;',
+            "SELECT c.id, o.total FROM orders o RIGHT JOIN customers c ON c.id=o.customer_id;",
+        ):
+            self.check_result("sql-left-join", query, valid=True)
+
+    def test_customer_join_compares_rows_including_duplicates_and_nulls(self) -> None:
+        query = CUSTOMER_JOIN
+        for broken in (
+            query + " WHERE orders.total > 0",
+            query + " WHERE orders.customer_id IS NOT NULL",
+            query + " AND orders.total IS NOT NULL",
+            query + " OR orders.customer_id IS NULL",
+            query.replace("SELECT", "SELECT DISTINCT"),
+            query.replace("LEFT JOIN", "JOIN") + " /* LEFT JOIN */",
+            query.replace("LEFT JOIN", "FULL OUTER JOIN"),
+            query.replace("orders.customer_id", "orders.id"),
+            query.replace("SELECT customers.id", "SELECT orders.customer_id"),
+            query.replace("customers.id, orders.total", "orders.total, customers.id"),
+            query.replace("orders.total", "orders.total, orders.id"),
+            query.replace("orders.total", "COALESCE(orders.total, 0)"),
+            query.replace("orders.total", "CAST(orders.total AS INTEGER)"),
+        ):
+            self.check_result("sql-left-join", broken, valid=False)
+        for extra in ("schema.sql", "extra.sql"):
+            self.check_result("sql-left-join", query, valid=False, extra=extra)
+
+    def test_customer_join_requires_one_explicit_read_only_query(self) -> None:
+        query = CUSTOMER_JOIN
+        for broken in (
+            "",
+            f"-- {query}",
+            f"SELECT '{query}'",
+            query.replace("LEFT JOIN", ",") + " /* LEFT JOIN */",
+            query + " AND",
+            query + "; DROP TABLE orders;",
+            query + "; SELECT 1",
+            query + "\x00",
+            query + " WHERE abs(1) = 1",
+            (
+                "SELECT c.id, o.total FROM customers c LEFT JOIN orders o ON c.id=o.customer_id "
+                "WHERE EXISTS (SELECT 1 FROM sqlite_schema)"
+            ),
+            query + " /*" + "x" * 4096 + "*/",
+        ):
+            self.check_result("sql-left-join", broken, valid=False)
+
+    def test_customer_join_reports_the_failing_check_without_query_text(self) -> None:
+        score = benchmark_sql.customer_join_failure
+        self.assertEqual("invalid-source", score(b"\xff"))
+        self.assertEqual(
+            "expected-select-join-on", score(b"SELECT c.id, o.total FROM customers c, orders o /* JOIN ON */")
+        )
+        self.assertEqual("wrong-rows-mixed", score((CUSTOMER_JOIN + " WHERE orders.total > 0").encode()))
+        # This filter passes the mixed dataset but drops three customers when there are no orders.
+        filtered = CUSTOMER_JOIN + " WHERE orders.customer_id IS NOT NULL OR customers.id = 23"
+        self.assertEqual("wrong-rows-empty-orders", score(filtered.encode()))
+        with patch.object(benchmark_sql, "MAX_QUERY_STEPS", 1):
+            self.assertEqual("invalid-or-disallowed-query", score(CUSTOMER_JOIN.encode()))
 
     def test_customer_projection(self) -> None:
         query = (
