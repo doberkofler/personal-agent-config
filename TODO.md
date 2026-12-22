@@ -26,7 +26,7 @@ reuse the same checks for each agent.
 
 ## 2. Correct the existing rules and documentation
 
-- [ ] Classify WHATWG Living Standards as primary sources in `docs/general-guidelines.md`.
+- [x] Classify WHATWG Living Standards as primary sources in `docs/general-guidelines.md`.
   Distinguish published standards from proposals.
 - [ ] In `docs/sql-plsql-rules.md`, declare `p_result_out` as `OUT` and preserve `FALSE` for `NULL` inputs
   in both Boolean examples.

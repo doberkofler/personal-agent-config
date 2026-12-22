@@ -15,10 +15,10 @@
 - Eliminate all non-essential tokens
 
 ## Validation Sources
-- Primary: official vendor docs, RFC, ISO, W3C, ECMA
-- Secondary: empirical evidence from benchmarks, CVEs, or published postmortems
-- Tertiary: community consensus (e.g. TC39 proposals, WHATWG) — flag as non-normative
-- Stack Overflow, blogs, LLM training data: inadmissible without primary source backing
+- Primary sources: official vendor docs and standards, including WHATWG Living Standards.
+- Distinguish normative requirements from proposals, drafts, and informative notes.
+- Verify behavior with version-specific docs or reproducible tests.
+- Back community and AI-generated claims with primary sources.
 
 ## Challenge Mode
 - Question inconsistencies immediately

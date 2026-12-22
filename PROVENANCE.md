@@ -179,6 +179,11 @@ documentation. Verify version-sensitive claims against primary vendor documentat
 before changing them. Record an external source here if a future document is imported
 or substantially adapted from one.
 
+`general-guidelines.md` treats [WHATWG Living Standards](https://whatwg.org/faq#living-standard)
+as primary sources for web platform requirements.
+The [WHATWG proposal process](https://whatwg.org/working-mode#new-proposals) and
+[TC39 proposal stages](https://tc39.es/process-document/#stages) explain how proposed changes enter standards.
+
 `react-rules.md` follows [React's guidance to prefer function components](https://react.dev/reference/react/Component).
 Destructuring props in the signature is a local style preference.
 `mui-rules.md` bases its explicit-unit guidance on the

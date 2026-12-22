@@ -43,10 +43,6 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 
-def installed(home):
-    return (home / ".config/opencode/AGENTS.md").is_file()
-
-
 def handler_class():
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -69,8 +65,8 @@ def handler_class():
                 return
             path = urlparse(self.path).path
             home = Path(os.environ["HOME"])
-            is_installed = installed(home)
-            fake_root = Path(os.environ.get("OPENCODE_FAKE_ROOT", os.getcwd()))
+            rules = home / ".config/opencode/AGENTS.md"
+            is_installed = rules.is_file()
             if path.endswith("/context/usage"):
                 if os.environ.get("OPENCODE_FAKE_USAGE_ERROR"):
                     self.send_json(500, {"error": "unavailable"})
@@ -98,13 +94,12 @@ def handler_class():
                 if os.environ.get("OPENCODE_FAKE_RAW_ERROR"):
                     self.send_json(500, {"error": "unavailable"})
                     return
-                docs = []
-                missing = os.environ.get("OPENCODE_FAKE_MISSING_RULE", "")
-                for path_obj in sorted((fake_root / "docs").glob("*.md")):
-                    if path_obj.name == missing:
-                        continue
-                    docs.append(path_obj.read_text(encoding="utf-8").rstrip("\n"))
-                text = "\n\n".join(docs)
+                # The pinned reference and candidate can install different rules.
+                text = rules.read_text(encoding="utf-8") if is_installed else ""
+                missing = os.environ.get("OPENCODE_FAKE_MISSING_RULE")
+                if missing:
+                    doc = Path(os.environ["OPENCODE_FAKE_ROOT"]) / "docs" / missing
+                    text = text.replace(doc.read_text(encoding="utf-8").rstrip("\n"), "")
                 if os.environ.get("OPENCODE_FAKE_DUPLICATE_GUIDELINES"):
                     text = text + "\n\n" + text
                 self.send_json(200, {"parts": [{"category": "agents_global", "text": text}]})
@@ -407,6 +402,7 @@ class FakeOpencodeTests(unittest.TestCase):
         control = variants["control"][0]
         for installed in (candidate, reference):
             self.assertTrue(installed.passed)
+            self.assertEqual((), installed.missing_rules)
             self.assertTrue(installed.rules_observed)
             self.assertEqual(1, installed.global_guidelines_copies)
             self.assertEqual(15500, installed.startup_tokens)
