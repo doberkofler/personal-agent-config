@@ -1,10 +1,14 @@
 """User files in former installer directories survive sync and uninstall."""
+
 from __future__ import annotations
+
+from typing import override
 
 from tests.test_installer import InstallerTestCase
 
 
 class LegacyCleanupTests(InstallerTestCase):
+    @override
     def setUp(self) -> None:
         super().setUp()
         result = self.fx.run()

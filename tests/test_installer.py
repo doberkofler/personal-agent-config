@@ -3,12 +3,14 @@
 The tests run the real installer against an isolated temporary ``HOME`` and a
 temporary fixture source tree, so they never touch the operator's configuration.
 """
+
 from __future__ import annotations
 
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from typing import override
 
 from tests import harness
 from tests.harness import InstallerFixture
@@ -21,6 +23,7 @@ PREVIOUS_BLOCK_END = "<!-- END awesome-ai-prompts -->"
 
 
 class InstallerTestCase(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -30,9 +33,7 @@ class InstallerTestCase(unittest.TestCase):
             "alpha",
             {"SKILL.md": "---\nname: alpha\ndescription: A.\n---\nbody\n"},
         )
-        self.fx.set_command(
-            "cmd.md", "---\ndescription: C.\nagent: plan\n---\nbody\n"
-        )
+        self.fx.set_command("cmd.md", "---\ndescription: C.\nagent: plan\n---\nbody\n")
 
 
 class EmptyInstallationTests(InstallerTestCase):
@@ -50,9 +51,7 @@ class EmptyInstallationTests(InstallerTestCase):
             self.assertTrue((self.fx.commands_dir(agent) / "cmd.md").is_file())
 
         for directory in harness.SKILL_DIRS:
-            self.assertTrue(
-                (self.fx.skill(directory, "alpha") / "SKILL.md").is_file()
-            )
+            self.assertTrue((self.fx.skill(directory, "alpha") / "SKILL.md").is_file())
 
         self.assertTrue(self.fx.manifest_file().is_file())
 
@@ -75,15 +74,9 @@ class EmptyInstallationTests(InstallerTestCase):
 
     def test_repeated_runs_are_idempotent(self) -> None:
         self.assertEqual(0, self.fx.run().returncode)
-        first = {
-            agent: self.fx.rules(agent).read_bytes()
-            for agent in harness.RULE_PATHS
-        }
+        first = {agent: self.fx.rules(agent).read_bytes() for agent in harness.RULE_PATHS}
         self.assertEqual(0, self.fx.run().returncode)
-        second = {
-            agent: self.fx.rules(agent).read_bytes()
-            for agent in harness.RULE_PATHS
-        }
+        second = {agent: self.fx.rules(agent).read_bytes() for agent in harness.RULE_PATHS}
         self.assertEqual(first, second)
 
 
@@ -166,9 +159,7 @@ class RulesTests(InstallerTestCase):
         self.assertEqual(0, self.fx.run().returncode)
         path = self.fx.rules("opencode")
         text = path.read_text(encoding="utf-8")
-        path.write_text(
-            "# Personal\n\n" + text + "\n# Trailing\n", encoding="utf-8"
-        )
+        path.write_text("# Personal\n\n" + text + "\n# Trailing\n", encoding="utf-8")
         self.fx.set_doc("rules.md", "# Rules\n\nUpdated body.\n")
 
         self.assertEqual(0, self.fx.run().returncode)
@@ -206,9 +197,7 @@ class MarkerMigrationTests(InstallerTestCase):
             path = self.fx.rules(agent)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(
-                "# Personal\n\n"
-                f"{PREVIOUS_BLOCK_BEGIN}\nOLD BODY\n{PREVIOUS_BLOCK_END}\n"
-                "\n# Trailing\n",
+                f"# Personal\n\n{PREVIOUS_BLOCK_BEGIN}\nOLD BODY\n{PREVIOUS_BLOCK_END}\n\n# Trailing\n",
                 encoding="utf-8",
             )
 
@@ -229,9 +218,7 @@ class MarkerMigrationTests(InstallerTestCase):
     def test_mixed_generation_markers_are_refused(self) -> None:
         path = self.fx.rules("opencode")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            f"{BLOCK_BEGIN}\nBODY\n{PREVIOUS_BLOCK_END}\n", encoding="utf-8"
-        )
+        path.write_text(f"{BLOCK_BEGIN}\nBODY\n{PREVIOUS_BLOCK_END}\n", encoding="utf-8")
 
         result = self.fx.run()
 
@@ -262,9 +249,7 @@ class CommandTests(InstallerTestCase):
         unmanaged = self.fx.commands_dir("opencode") / "user.md"
         unmanaged.write_text("USER\n", encoding="utf-8")
 
-        self.fx.set_command(
-            "cmd.md", "---\ndescription: C2.\nagent: plan\n---\nversion two\n"
-        )
+        self.fx.set_command("cmd.md", "---\ndescription: C2.\nagent: plan\n---\nversion two\n")
         self.assertEqual(0, self.fx.run().returncode)
         for agent in harness.COMMAND_DIRS:
             self.assertIn(
@@ -378,16 +363,12 @@ class LegacyMigrationTests(InstallerTestCase):
             )
             self.assertEqual(
                 "MINE\n",
-                (self.fx.commands_dir(agent) / "personal.md").read_text(
-                    encoding="utf-8"
-                ),
+                (self.fx.commands_dir(agent) / "personal.md").read_text(encoding="utf-8"),
             )
         for directory in harness.SKILL_DIRS:
             self.assertIn(
                 "body",
-                (self.fx.skill(directory, "alpha") / "SKILL.md").read_text(
-                    encoding="utf-8"
-                ),
+                (self.fx.skill(directory, "alpha") / "SKILL.md").read_text(encoding="utf-8"),
             )
         self.assertTrue(self.fx.manifest_file().is_file())
         self.assertFalse((self.fx.home / ".ai-rules" / "installed").exists())
@@ -414,9 +395,7 @@ class DryRunTests(InstallerTestCase):
         before = harness.snapshot(self.fx.home, harness.INSTALL_TARGETS)
 
         self.fx.set_doc("rules.md", "# Rules\n\nChanged body.\n")
-        self.fx.set_command(
-            "new.md", "---\ndescription: N.\nagent: plan\n---\nnew\n"
-        )
+        self.fx.set_command("new.md", "---\ndescription: N.\nagent: plan\n---\nnew\n")
         self.fx.remove_command("cmd.md")
 
         result = self.fx.run("--dry-run")
@@ -461,9 +440,7 @@ class AgentSelectionTests(InstallerTestCase):
         self.assertTrue((self.fx.commands_dir("claude") / "cmd.md").is_file())
         for other in ("opencode", "codex", "pi"):
             self.assertFalse(self.fx.commands_dir(other).exists())
-        self.assertTrue(
-            (self.fx.skill(Path(".claude/skills"), "alpha") / "SKILL.md").is_file()
-        )
+        self.assertTrue((self.fx.skill(Path(".claude/skills"), "alpha") / "SKILL.md").is_file())
         self.assertFalse((self.fx.home / Path(".agents/skills")).exists())
 
     def test_multiple_agents_share_skills_directory(self) -> None:
@@ -474,9 +451,7 @@ class AgentSelectionTests(InstallerTestCase):
         self.assertTrue(self.fx.rules("pi").is_file())
         self.assertFalse(self.fx.rules("claude").exists())
         self.assertFalse(self.fx.rules("codex").exists())
-        self.assertTrue(
-            (self.fx.skill(harness.SKILL_DIRS[0], "alpha") / "SKILL.md").is_file()
-        )
+        self.assertTrue((self.fx.skill(harness.SKILL_DIRS[0], "alpha") / "SKILL.md").is_file())
         self.assertFalse((self.fx.home / Path(".claude/skills")).exists())
 
     def test_unknown_agent_is_rejected(self) -> None:
@@ -534,9 +509,7 @@ class UninstallTests(InstallerTestCase):
         user_command = self.fx.commands_dir("opencode") / "user.md"
         user_command.write_text("USER\n", encoding="utf-8")
         rules = self.fx.rules("opencode")
-        rules.write_text(
-            "# PERSONAL\n\n" + rules.read_text(encoding="utf-8"), encoding="utf-8"
-        )
+        rules.write_text("# PERSONAL\n\n" + rules.read_text(encoding="utf-8"), encoding="utf-8")
 
         result = self.fx.run("--uninstall")
         self.assertEqual(0, result.returncode, result.stderr)
@@ -581,9 +554,7 @@ class UninstallTests(InstallerTestCase):
         self.assertTrue(self.fx.rules("opencode").is_file())
         self.assertFalse((self.fx.commands_dir("claude") / "cmd.md").exists())
         self.assertTrue((self.fx.commands_dir("opencode") / "cmd.md").is_file())
-        self.assertTrue(
-            (self.fx.skill(harness.SKILL_DIRS[0], "alpha") / "SKILL.md").is_file()
-        )
+        self.assertTrue((self.fx.skill(harness.SKILL_DIRS[0], "alpha") / "SKILL.md").is_file())
 
 
 class RestoreTests(InstallerTestCase):
@@ -591,9 +562,7 @@ class RestoreTests(InstallerTestCase):
         self.assertEqual(0, self.fx.run().returncode)
         rules_before = self.fx.rules("opencode").read_bytes()
         command_before = (self.fx.commands_dir("opencode") / "cmd.md").read_bytes()
-        skill_before = (
-            self.fx.skill(SKILL_PRIMARY, "alpha") / "SKILL.md"
-        ).read_bytes()
+        skill_before = (self.fx.skill(SKILL_PRIMARY, "alpha") / "SKILL.md").read_bytes()
 
         self.assertEqual(0, self.fx.run("--uninstall").returncode)
         self.assertFalse(self.fx.manifest_file().exists())
@@ -618,11 +587,7 @@ class CheckTests(InstallerTestCase):
     @staticmethod
     def _entries(output: str, label: str) -> list[str]:
         prefix = f"  {label}"
-        found: list[str] = []
-        for line in output.splitlines():
-            if line.startswith(prefix) and line[len(prefix) : len(prefix) + 1] == " ":
-                found.append(line.split(None, 1)[1].strip())
-        return found
+        return [line.split(None, 1)[1].strip() for line in output.splitlines() if line.startswith(f"{prefix} ")]
 
     def test_clean_install_reports_ok_integrity(self) -> None:
         self.assertEqual(0, self.fx.run().returncode)
@@ -744,9 +709,7 @@ class CheckTests(InstallerTestCase):
         result = self.fx.run("--check")
         self.assertIn("repository", result.stdout)
         self.assertIn("integrity", result.stdout)
-        self.assertLess(
-            result.stdout.index("repository"), result.stdout.index("integrity")
-        )
+        self.assertLess(result.stdout.index("repository"), result.stdout.index("integrity"))
 
 
 if __name__ == "__main__":

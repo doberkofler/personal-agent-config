@@ -65,9 +65,11 @@ when the manifest is unavailable. Repository currency is informational.
 
 Network access is required to clone/pull. Offline runs reuse the local copy.
 """
+
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -78,6 +80,10 @@ import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 REPO_URL = "https://github.com/doberkofler/personal-agent-config.git"
 CACHE_DIR = Path.home() / ".ai-rules" / "src"
@@ -148,13 +154,19 @@ CODEX_RECOMMENDED_MAX_BYTES = 65536
 # ---------------------------------------------------------------------------
 
 
-def run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", *args], cwd=str(cwd), capture_output=True, text=True
+def run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    """Capture Git output so the caller can decide whether failure is fatal."""
+    return subprocess.run(  # noqa: S603 - Git arguments never pass through a shell.
+        ["git", *args],  # noqa: S607 - Use the user's Git on PATH.
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 
 def script_dir() -> Path | None:
+    """Locate a file-based invocation, returning None for standard input."""
     try:
         script = __file__
     except NameError:  # executed via `python3 -` (stdin)
@@ -165,11 +177,13 @@ def script_dir() -> Path | None:
 
 
 def git_short_sha(repo: Path) -> str:
+    """Return a short revision or 'unknown' for an unpacked release."""
     result = run_git(["rev-parse", "--short", "HEAD"], repo)
     return result.stdout.strip() if result.returncode == 0 else "unknown"
 
 
 def pull_repo(repo: Path) -> None:
+    """Fast-forward a clean branch, keeping the local copy on failure."""
     if not (repo / ".git").is_dir():
         return
     branch = run_git(["rev-parse", "--abbrev-ref", "HEAD"], repo).stdout.strip()
@@ -190,14 +204,12 @@ def pull_repo(repo: Path) -> None:
 
 
 def clone_cache() -> Path:
+    """Populate or refresh the source cache without replacing unrelated files."""
     if (CACHE_DIR / ".git").is_dir():
         pull_repo(CACHE_DIR)
         return CACHE_DIR
     if CACHE_DIR.exists():
-        sys.exit(
-            f"{CACHE_DIR} exists but is not a git repository.\n"
-            "Remove it and run again."
-        )
+        sys.exit(f"{CACHE_DIR} exists but is not a git repository.\nRemove it and run again.")
     CACHE_DIR.parent.mkdir(parents=True, exist_ok=True)
     result = run_git(["clone", REPO_URL, str(CACHE_DIR)], CACHE_DIR.parent)
     if result.returncode != 0:
@@ -206,7 +218,8 @@ def clone_cache() -> Path:
     return CACHE_DIR
 
 
-def resolve_repo(pull: bool) -> Path:
+def resolve_repo(*, pull: bool) -> Path:
+    """Prefer the script's source tree and fall back to the user cache."""
     here = script_dir()
     if here is not None and (here / "docs").is_dir():
         if pull:
@@ -214,13 +227,14 @@ def resolve_repo(pull: bool) -> Path:
         return here
     if pull:
         return clone_cache()
-    # --check / --uninstall / --restore: clone if needed, never pull.
+    # --check can use an existing cache without pulling.
     if (CACHE_DIR / ".git").is_dir():
         return CACHE_DIR
     return clone_cache()
 
 
 def doc_files(repo: Path) -> list[Path]:
+    """List rule documents in installation order."""
     docs = repo / "docs"
     if not docs.is_dir():
         sys.exit(f"no docs/ directory in {repo}")
@@ -228,15 +242,15 @@ def doc_files(repo: Path) -> list[Path]:
 
 
 def skill_dirs(repo: Path) -> list[Path]:
+    """List visible skill directories in stable order."""
     src = repo / "skills"
     if not src.is_dir():
         return []
-    return [
-        d for d in sorted(src.iterdir()) if d.is_dir() and not d.name.startswith(".")
-    ]
+    return [d for d in sorted(src.iterdir()) if d.is_dir() and not d.name.startswith(".")]
 
 
 def command_files(repo: Path) -> list[Path]:
+    """List command entry points at the top level of commands/."""
     src = repo / "commands"
     if not src.is_dir():
         return []
@@ -249,45 +263,45 @@ def command_files(repo: Path) -> list[Path]:
 
 
 def sha256_bytes(data: bytes) -> str:
+    """Encode the digest in the manifest's hexadecimal format."""
     return hashlib.sha256(data).hexdigest()
 
 
 def sha256_file(path: Path) -> str:
+    """Hash the exact bytes installed on disk."""
     return sha256_bytes(path.read_bytes())
 
 
 def rel_to_home(path: Path) -> str:
+    """Build a portable manifest key relative to the user's home."""
     return path.relative_to(HOME).as_posix()
 
 
 def abs_from_home(relative: str) -> Path:
+    """Expand a manifest key into a local destination."""
     return HOME / Path(relative)
 
 
 def is_under(path: Path, directory: Path) -> bool:
-    try:
-        path.relative_to(directory)
-        return True
-    except ValueError:
-        return False
+    """Check lexical containment without following symbolic links."""
+    return path.is_relative_to(directory)
 
 
 def selected_agents(requested: list[str] | None) -> tuple[str, ...]:
+    """Validate and deduplicate agent names, defaulting to all targets."""
     if not requested:
         return ALL_AGENTS
     selected: list[str] = []
     for name in requested:
         if name not in ALL_AGENTS:
-            sys.exit(
-                f"unknown agent: {name}\n"
-                f"choose from: {', '.join(ALL_AGENTS)}"
-            )
+            sys.exit(f"unknown agent: {name}\nchoose from: {', '.join(ALL_AGENTS)}")
         if name not in selected:
             selected.append(name)
     return tuple(selected)
 
 
 def selected_skill_targets(agents: tuple[str, ...]) -> tuple[Path, ...]:
+    """Return each shared skills directory once."""
     return tuple(dict.fromkeys(AGENT_SKILL_TARGETS[agent] for agent in agents))
 
 
@@ -308,13 +322,10 @@ class Manifest:
     @property
     def installed_agents(self) -> tuple[str, ...]:
         """A rules block records each installation, even without commands or skills."""
-        return tuple(
-            agent
-            for agent in ALL_AGENTS
-            if rel_to_home(TARGETS[agent]["rules"]) in self.blocks
-        )
+        return tuple(agent for agent in ALL_AGENTS if rel_to_home(TARGETS[agent]["rules"]) in self.blocks)
 
     def to_json(self) -> str:
+        """Serialize deterministically so repeated installations stay unchanged."""
         payload = {
             "version": self.version,
             "repo": self.repo,
@@ -324,20 +335,31 @@ class Manifest:
         return json.dumps(payload, indent=2, sort_keys=True) + "\n"
 
     @classmethod
-    def from_json(cls, text: str) -> "Manifest":
-        data = json.loads(text)
+    def from_json(cls, text: str) -> Manifest:
+        """Read a supported manifest and validate ownership records before use."""
+        data: object = json.loads(text)
+        if not isinstance(data, dict):
+            msg = "expected a manifest object"
+            raise TypeError(msg)
         if data.get("version") != MANIFEST_VERSION:
-            raise ValueError(f"unsupported manifest version: {data.get('version')!r}")
+            msg = f"unsupported manifest version: {data.get('version')!r}"
+            raise ValueError(msg)
         files = data.get("files", {})
         blocks = data.get("blocks", {})
+        if not isinstance(files, dict) or not isinstance(blocks, dict):
+            msg = "expected mappings for files and blocks"
+            raise TypeError(msg)
         for key, value in files.items():
             if not isinstance(key, str) or not isinstance(value, dict):
-                raise ValueError(f"malformed file entry: {key!r}")
+                msg = f"malformed file entry: {key!r}"
+                raise TypeError(msg)
             if not isinstance(value.get("sha256"), str) or not value["sha256"]:
-                raise ValueError(f"file entry has no hash: {key!r}")
+                msg = f"file entry has no hash: {key!r}"
+                raise ValueError(msg)
         for key, value in blocks.items():
             if not isinstance(key, str) or not isinstance(value, dict):
-                raise ValueError(f"malformed block entry: {key!r}")
+                msg = f"malformed block entry: {key!r}"
+                raise TypeError(msg)
         return cls(
             repo=str(data.get("repo", "")),
             version=MANIFEST_VERSION,
@@ -347,13 +369,10 @@ class Manifest:
 
 
 def read_legacy_managed_skill_names() -> set[str]:
+    """Read skill names recorded before per-file tracking was introduced."""
     if LEGACY_MANAGED_SKILLS_FILE.is_file():
         return {
-            line.strip()
-            for line in LEGACY_MANAGED_SKILLS_FILE.read_text(
-                encoding="utf-8"
-            ).splitlines()
-            if line.strip()
+            line.strip() for line in LEGACY_MANAGED_SKILLS_FILE.read_text(encoding="utf-8").splitlines() if line.strip()
         }
     return set()
 
@@ -377,6 +396,22 @@ def migrate_legacy_manifest(repo: Path, sha: str) -> Manifest:
             if first_line and first_line[0].startswith(LEGACY_MARKER_PREFIX):
                 manifest.blocks[rel_to_home(dest)] = {"sha256": ""}
 
+    _adopt_legacy_skills(repo, manifest)
+    source_commands = {path.name for path in command_files(repo)}
+    for agent in ALL_AGENTS:
+        directory = TARGETS[agent]["commands"]
+        for path in sorted(directory.glob("*.md")):
+            if path.name in source_commands and path.is_file():
+                manifest.files[rel_to_home(path)] = {
+                    "sha256": sha256_file(path),
+                    "kind": "command",
+                }
+
+    print("NOTE: migrated legacy install state into the new manifest.")
+    return manifest
+
+
+def _adopt_legacy_skills(repo: Path, manifest: Manifest) -> None:
     # Legacy state names whole skills. Extra files inside them may be personal.
     legacy_skills = read_legacy_managed_skill_names()
     for skill in skill_dirs(repo):
@@ -391,34 +426,19 @@ def migrate_legacy_manifest(repo: Path, sha: str) -> Manifest:
                         "kind": "skill",
                     }
 
-    source_commands = {path.name for path in command_files(repo)}
-    for agent in ALL_AGENTS:
-        directory = TARGETS[agent]["commands"]
-        if not directory.is_dir():
-            continue
-        for path in sorted(directory.glob("*.md")):
-            if path.name in source_commands:
-                manifest.files[rel_to_home(path)] = {
-                    "sha256": sha256_file(path),
-                    "kind": "command",
-                }
-
-    print("NOTE: migrated legacy install state into the new manifest.")
-    return manifest
-
 
 def load_manifest(repo: Path, sha: str) -> Manifest:
+    """Migrate legacy state only when the current manifest is absent."""
     if MANIFEST_FILE.is_file():
         try:
             return Manifest.from_json(MANIFEST_FILE.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, ValueError) as error:
-            sys.exit(
-                f"cannot read {MANIFEST_FILE}: {error}\nRemove it and run again."
-            )
+        except (TypeError, ValueError) as error:
+            sys.exit(f"cannot read {MANIFEST_FILE}: {error}\nRemove it and run again.")
     return migrate_legacy_manifest(repo, sha)
 
 
 def save_manifest(manifest: Manifest) -> None:
+    """Write the manifest atomically when its content changes."""
     text = manifest.to_json()
     if MANIFEST_FILE.is_file() and MANIFEST_FILE.read_text(encoding="utf-8") == text:
         return
@@ -427,6 +447,7 @@ def save_manifest(manifest: Manifest) -> None:
 
 
 def remove_legacy_state() -> None:
+    """Retire the old tracking files after a successful migration."""
     for legacy in (LEGACY_STATE_FILE, LEGACY_MANAGED_SKILLS_FILE):
         if legacy.is_file():
             legacy.unlink()
@@ -439,6 +460,8 @@ def remove_legacy_state() -> None:
 
 @dataclass
 class Action:
+    """A pending operation on a single destination."""
+
     op: str  # create | update | remove
     kind: str  # rules | command | skill
     relative: str
@@ -447,16 +470,20 @@ class Action:
 
     @property
     def target(self) -> Path:
+        """Resolve the destination in the active home directory."""
         return abs_from_home(self.relative)
 
 
 @dataclass
 class Conflict:
+    """A condition that prevents the plan from being applied safely."""
+
     kind: str
     relative: str
     reason: str  # unmanaged | modified | malformed
 
     def message(self) -> str:
+        """Describe the affected path and how to resolve the conflict."""
         path = abs_from_home(self.relative)
         if self.reason == "unmanaged":
             return (
@@ -474,6 +501,8 @@ class Conflict:
 
 @dataclass
 class Plan:
+    """Collect operations and proposed ownership changes before writing files."""
+
     actions: list[Action] = field(default_factory=list)
     conflicts: list[Conflict] = field(default_factory=list)
     unchanged: list[tuple[str, str]] = field(default_factory=list)
@@ -486,6 +515,7 @@ class Plan:
 
 
 def merge_plans(plans: list[Plan]) -> Plan:
+    """Combine the independent plans in execution order."""
     merged = Plan()
     for plan in plans:
         merged.actions.extend(plan.actions)
@@ -509,6 +539,7 @@ def plan_file_set(
     desired: dict[str, bytes],
     manifest: Manifest,
     kind: str,
+    *,
     force: bool,
     roots: tuple[Path, ...],
 ) -> Plan:
@@ -545,6 +576,15 @@ def plan_file_set(
         else:
             plan.actions.append(Action("create", kind, relative, desired[relative]))
 
+    _plan_obsolete_files(plan, manifest, kind, roots, desired)
+    for relative, data in desired.items():
+        plan.managed_files.append((relative, kind, sha256_bytes(data)))
+    return plan
+
+
+def _plan_obsolete_files(
+    plan: Plan, manifest: Manifest, kind: str, roots: tuple[Path, ...], desired: dict[str, bytes]
+) -> None:
     for relative in sorted(manifest.files):
         entry = manifest.files[relative]
         if entry.get("kind") != kind:
@@ -561,21 +601,16 @@ def plan_file_set(
         else:
             plan.kept.append((kind, relative))
 
-    for relative, data in desired.items():
-        plan.managed_files.append((relative, kind, sha256_bytes(data)))
-    return plan
 
-
-def plan_commands(
-    repo: Path, manifest: Manifest, agents: tuple[str, ...], force: bool
-) -> Plan:
+def plan_commands(repo: Path, manifest: Manifest, agents: tuple[str, ...], *, force: bool) -> Plan:
+    """Map commands to each selected agent's command directory."""
     desired: dict[str, bytes] = {}
     for agent in agents:
         directory = TARGETS[agent]["commands"]
         for source in command_files(repo):
             desired[rel_to_home(directory / source.name)] = source.read_bytes()
     roots = tuple(TARGETS[agent]["commands"] for agent in agents)
-    return plan_file_set(desired, manifest, "command", force, roots)
+    return plan_file_set(desired, manifest, "command", force=force, roots=roots)
 
 
 def skill_payload(skill: Path) -> dict[str, bytes]:
@@ -597,9 +632,8 @@ def skill_payload(skill: Path) -> dict[str, bytes]:
     return payload
 
 
-def plan_skills(
-    repo: Path, manifest: Manifest, targets: tuple[Path, ...], force: bool
-) -> Plan:
+def plan_skills(repo: Path, manifest: Manifest, targets: tuple[Path, ...], *, force: bool) -> Plan:
+    """Plan one copy of each payload per distinct skill directory."""
     skills = skill_dirs(repo)
     payloads = {skill.name: skill_payload(skill) for skill in skills}
     desired: dict[str, bytes] = {}
@@ -607,20 +641,20 @@ def plan_skills(
         for skill in skills:
             for relative, data in payloads[skill.name].items():
                 desired[rel_to_home(dest / skill.name / relative)] = data
-    plan = plan_file_set(desired, manifest, "skill", force, targets)
+    plan = plan_file_set(desired, manifest, "skill", force=force, roots=targets)
     plan.skill_count = len(skills)
     plan.skill_files = sum(len(files) for files in payloads.values())
     return plan
 
 
 def rules_body(repo: Path) -> str:
-    sections = [
-        path.read_text(encoding="utf-8").rstrip("\n") for path in doc_files(repo)
-    ]
+    """Join rule documents with a blank line between sections."""
+    sections = [path.read_text(encoding="utf-8").rstrip("\n") for path in doc_files(repo)]
     return "\n\n".join(sections)
 
 
 def render_block(body: str) -> str:
+    """Wrap the rules in the current ownership markers."""
     return f"{BLOCK_BEGIN}\n{body}\n{BLOCK_END}\n"
 
 
@@ -646,16 +680,16 @@ def find_block(text: str) -> tuple[str, str] | None:
 
 def has_any_marker(text: str) -> bool:
     """Return ``True`` when any managed-block marker is present."""
-    return any(
-        text.count(begin) or text.count(end) for begin, end in MANAGED_MARKERS
-    )
+    return any(text.count(begin) or text.count(end) for begin, end in MANAGED_MARKERS)
 
 
 def has_block(text: str) -> bool:
+    """Check for one unambiguous managed section."""
     return find_block(text) is not None
 
 
 def block_body(text: str) -> str:
+    """Extract the managed content used for integrity checks."""
     begin, end = find_block(text) or (BLOCK_BEGIN, BLOCK_END)
     start = text.index(begin) + len(begin)
     stop = text.index(end)
@@ -663,6 +697,7 @@ def block_body(text: str) -> str:
 
 
 def replace_block(text: str, block: str) -> str:
+    """Replace the managed section while preserving surrounding text."""
     begin, end = find_block(text) or (BLOCK_BEGIN, BLOCK_END)
     start = text.index(begin)
     stop = text.index(end) + len(end)
@@ -670,6 +705,7 @@ def replace_block(text: str, block: str) -> str:
 
 
 def remove_block(text: str) -> str:
+    """Join the user-owned sections after removing the managed block."""
     begin, end = find_block(text) or (BLOCK_BEGIN, BLOCK_END)
     start = text.index(begin)
     stop = text.index(end) + len(end)
@@ -682,22 +718,17 @@ def remove_block(text: str) -> str:
     return after
 
 
-def _rules_change(
-    plan: Plan, key: str, existing: str, new_text: str, note: str
-) -> None:
+def _rules_change(plan: Plan, key: str, existing: str, new_text: str, note: str) -> None:
     if not new_text.endswith("\n"):
         new_text += "\n"
     if new_text == existing:
         plan.unchanged.append(("rules", key))
     else:
-        plan.actions.append(
-            Action("update", "rules", key, new_text.encode("utf-8"), note)
-        )
+        plan.actions.append(Action("update", "rules", key, new_text.encode("utf-8"), note))
 
 
-def plan_rules(
-    repo: Path, manifest: Manifest, agents: tuple[str, ...], force: bool
-) -> Plan:
+def plan_rules(repo: Path, manifest: Manifest, agents: tuple[str, ...], *, force: bool) -> Plan:
+    """Plan managed block updates without taking ownership of surrounding text."""
     body = rules_body(repo)
     block = render_block(body)
     body_hash = sha256_bytes(body.encode("utf-8"))
@@ -708,9 +739,7 @@ def plan_rules(
         key = rel_to_home(dest)
 
         if not dest.exists():
-            plan.actions.append(
-                Action("create", "rules", key, block.encode("utf-8"), "managed block")
-            )
+            plan.actions.append(Action("create", "rules", key, block.encode("utf-8"), "managed block"))
         else:
             existing = dest.read_text(encoding="utf-8")
             if has_block(existing):
@@ -753,6 +782,7 @@ def plan_rules(
 
 
 def ensure_parent(directory: Path, created: set[Path]) -> None:
+    """Record newly created directories for rollback."""
     missing: list[Path] = []
     current = directory
     while not current.exists():
@@ -764,35 +794,35 @@ def ensure_parent(directory: Path, created: set[Path]) -> None:
 
 
 def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Replace a destination only after writing its complete contents."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
-    )
+    handle, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(data)
-        os.replace(temporary, path)
+        Path(temporary).replace(path)
     except BaseException:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
+        with contextlib.suppress(OSError):
+            Path(temporary).unlink()
         raise
 
 
 def apply_action(action: Action, created: set[Path]) -> None:
+    """Apply one planned change and track any new directories."""
     target = action.target
     if action.op == "remove":
         if target.is_file():
             target.unlink()
         return
     if action.data is None:
-        raise ValueError(f"action {action.op} for {action.relative} has no data")
+        msg = f"action {action.op} for {action.relative} has no data"
+        raise ValueError(msg)
     ensure_parent(target.parent, created)
     atomic_write_bytes(target, action.data)
 
 
 def capture_originals(actions: list[Action]) -> dict[str, bytes | None]:
+    """Snapshot affected files, using None for absent destinations."""
     originals: dict[str, bytes | None] = {}
     for action in actions:
         target = action.target
@@ -806,6 +836,7 @@ def capture_originals(actions: list[Action]) -> dict[str, bytes | None]:
 
 
 def rollback(originals: dict[str, bytes | None], created: set[Path]) -> bool:
+    """Restore originals and indicate whether recovery succeeded."""
     ok = True
     for relative, data in originals.items():
         target = abs_from_home(relative)
@@ -828,7 +859,8 @@ def rollback(originals: dict[str, bytes | None], created: set[Path]) -> bool:
 
 
 def create_backup(actions: list[Action], label: str) -> Path:
-    timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    """Save a restorable copy of each affected destination."""
+    timestamp = datetime.now().astimezone().strftime("%Y%m%dT%H%M%S")
     base = f"{timestamp}-{os.getpid()}-{label}"
     name = base
     counter = 1
@@ -888,17 +920,13 @@ def create_backup(actions: list[Action], label: str) -> Path:
 
 
 def prune_empty_parents(removed: list[Path], roots: list[tuple[Path, bool]]) -> None:
+    """Remove empty directories within the supplied boundaries."""
     for path in removed:
         for root, allow_root in roots:
             if not is_under(path, root):
                 continue
             current = path.parent
-            while (
-                current != root
-                and is_under(current, root)
-                and current.is_dir()
-                and not any(current.iterdir())
-            ):
+            while current != root and is_under(current, root) and current.is_dir() and not any(current.iterdir()):
                 current.rmdir()
                 print(f"cleanup -> removed {current}")
                 current = current.parent
@@ -912,8 +940,9 @@ def apply_run(
     actions: list[Action],
     label: str,
     prune_roots: list[tuple[Path, bool]],
-    finalize,
+    finalize: Callable[[], None],
 ) -> int:
+    """Back up targets, apply changes and roll back on filesystem errors."""
     if not actions:
         finalize()
         return 0
@@ -951,7 +980,8 @@ def apply_run(
 # ---------------------------------------------------------------------------
 
 
-def print_plan(plan: Plan, dry_run: bool) -> None:
+def print_plan(plan: Plan, *, dry_run: bool) -> None:
+    """Show planned changes and include unchanged targets in previews."""
     print("dry run:" if dry_run else "plan:")
     for op, label in (("create", "create"), ("update", "update"), ("remove", "remove")):
         for action in plan.actions:
@@ -960,10 +990,7 @@ def print_plan(plan: Plan, dry_run: bool) -> None:
             note = f"  ({action.note})" if action.note else ""
             print(f"  {label:<7} {action.kind:<9} {action.target}{note}")
     for conflict in plan.conflicts:
-        print(
-            f"  conflict {conflict.kind:<9} "
-            f"{abs_from_home(conflict.relative)}  ({conflict.reason})"
-        )
+        print(f"  conflict {conflict.kind:<9} {abs_from_home(conflict.relative)}  ({conflict.reason})")
     for kind, relative in plan.kept:
         print(f"  kept     {kind:<9} {abs_from_home(relative)}  (locally modified)")
     if dry_run:
@@ -974,6 +1001,7 @@ def print_plan(plan: Plan, dry_run: bool) -> None:
 
 
 def report_conflicts(plan: Plan) -> None:
+    """Explain why installation cannot proceed."""
     print(
         "installation blocked by conflicting targets:",
         file=sys.stderr,
@@ -989,12 +1017,11 @@ def report_conflicts(plan: Plan) -> None:
 
 
 def apply_manifest(manifest: Manifest, plan: Plan, repo: str) -> None:
+    """Refresh ownership records for the selected targets."""
     for root in plan.cleared_roots:
         root_path = abs_from_home(root)
         manifest.files = {
-            key: value
-            for key, value in manifest.files.items()
-            if not is_under(abs_from_home(key), root_path)
+            key: value for key, value in manifest.files.items() if not is_under(abs_from_home(key), root_path)
         }
     for relative, kind, digest in plan.managed_files:
         manifest.files[relative] = {"sha256": digest, "kind": kind}
@@ -1009,15 +1036,17 @@ def apply_manifest(manifest: Manifest, plan: Plan, repo: str) -> None:
 
 
 def plural(count: int, singular: str, plural_form: str | None = None) -> str:
+    """Format a count with the appropriate noun form."""
     word = singular if count == 1 else (plural_form or singular + "s")
     return f"{count} {word}"
 
 
 def read_codex_max_bytes(config: Path) -> int:
+    """Read the configured size limit or use the default."""
     if not config.is_file():
         return CODEX_DEFAULT_MAX_BYTES
-    for line in config.read_text(encoding="utf-8").splitlines():
-        line = line.split("#", 1)[0].strip()
+    for raw in config.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
         if line.startswith("project_doc_max_bytes"):
             _, _, value = line.partition("=")
             try:
@@ -1028,6 +1057,7 @@ def read_codex_max_bytes(config: Path) -> int:
 
 
 def warn_codex_size(body: str) -> None:
+    """Flag rule bodies exceeding the configured byte limit."""
     path = TARGETS["codex"]["rules"]
     size = len(body.encode("utf-8"))
     limit = read_codex_max_bytes(TARGETS["codex"]["config"])
@@ -1039,6 +1069,7 @@ def warn_codex_size(body: str) -> None:
 
 
 def warn_opencode_skill_overrides(repo: Path, agents: tuple[str, ...]) -> None:
+    """Identify local skills that may shadow distributed ones."""
     if "opencode" not in agents:
         return
     native = HOME / ".config" / "opencode" / "skills"
@@ -1051,10 +1082,7 @@ def warn_opencode_skill_overrides(repo: Path, agents: tuple[str, ...]) -> None:
     ]
     if not overlaps:
         return
-    print(
-        "\nNOTE: native OpenCode skills override matching synced skills from "
-        "~/.agents/skills/:"
-    )
+    print("\nNOTE: native OpenCode skills override matching synced skills from ~/.agents/skills/:")
     for name in overlaps:
         print(f"    {name}")
 
@@ -1066,6 +1094,7 @@ def print_summary(
     commands: int,
     agents: tuple[str, ...],
 ) -> None:
+    """Summarize payload counts and installation locations."""
     print()
     print("summary")
     print(f"  agents    {', '.join(agents)}")
@@ -1077,15 +1106,15 @@ def print_summary(
     print(f"  commands  {plural(commands, 'command')} -> {len(agents)} locations")
 
 
-def sync_prune_roots(
-    agents: tuple[str, ...], skill_targets: tuple[Path, ...]
-) -> list[tuple[Path, bool]]:
+def sync_prune_roots(agents: tuple[str, ...], skill_targets: tuple[Path, ...]) -> list[tuple[Path, bool]]:
+    """Keep the top-level command and skill directories during sync."""
     roots = [(TARGETS[agent]["commands"], False) for agent in agents]
     roots.extend((target, False) for target in skill_targets)
     return roots
 
 
-def do_sync(force: bool, agents: tuple[str, ...], dry_run: bool) -> int:
+def do_sync(*, force: bool, agents: tuple[str, ...], dry_run: bool) -> int:
+    """Preview or apply changes for the selected agents."""
     repo = resolve_repo(pull=True)
     sha = git_short_sha(repo)
     print(f"source: {repo} @ {sha}\n")
@@ -1094,9 +1123,9 @@ def do_sync(force: bool, agents: tuple[str, ...], dry_run: bool) -> int:
 
     plan = merge_plans(
         [
-            plan_rules(repo, manifest, agents, force),
-            plan_commands(repo, manifest, agents, force),
-            plan_skills(repo, manifest, skill_targets, force),
+            plan_rules(repo, manifest, agents, force=force),
+            plan_commands(repo, manifest, agents, force=force),
+            plan_skills(repo, manifest, skill_targets, force=force),
         ]
     )
 
@@ -1115,9 +1144,7 @@ def do_sync(force: bool, agents: tuple[str, ...], dry_run: bool) -> int:
         save_manifest(manifest)
         remove_legacy_state()
 
-    status = apply_run(
-        plan.actions, "sync", sync_prune_roots(agents, skill_targets), finalize
-    )
+    status = apply_run(plan.actions, "sync", sync_prune_roots(agents, skill_targets), finalize)
     if status != 0:
         return status
 
@@ -1141,9 +1168,8 @@ def do_sync(force: bool, agents: tuple[str, ...], dry_run: bool) -> int:
 # ---------------------------------------------------------------------------
 
 
-def plan_uninstall(
-    manifest: Manifest, agents: tuple[str, ...], force: bool
-) -> tuple[Plan, Manifest]:
+def plan_uninstall(manifest: Manifest, agents: tuple[str, ...], *, force: bool) -> tuple[Plan, Manifest]:
+    """Plan removals and retain records needed by other agents."""
     plan = Plan()
     command_roots = [TARGETS[agent]["commands"] for agent in agents]
     other_agents = tuple(a for a in manifest.installed_agents if a not in agents)
@@ -1151,7 +1177,6 @@ def plan_uninstall(
     rule_keys = {rel_to_home(TARGETS[agent]["rules"]) for agent in agents}
 
     remaining_files: dict[str, dict[str, str]] = {}
-    remaining_blocks: dict[str, dict[str, str]] = {}
 
     for relative, entry in sorted(manifest.files.items()):
         target = abs_from_home(relative)
@@ -1167,13 +1192,17 @@ def plan_uninstall(
         if sha256_file(target) == entry["sha256"]:
             plan.actions.append(Action("remove", kind, relative, None, "uninstall"))
         elif force:
-            plan.actions.append(
-                Action("remove", kind, relative, None, "uninstall (forced)")
-            )
+            plan.actions.append(Action("remove", kind, relative, None, "uninstall (forced)"))
         else:
             plan.kept.append((kind, relative))
             remaining_files[relative] = entry
 
+    remaining_blocks = _uninstall_blocks(manifest, plan, rule_keys, force=force)
+    return plan, Manifest(repo=manifest.repo, files=remaining_files, blocks=remaining_blocks)
+
+
+def _uninstall_blocks(manifest: Manifest, plan: Plan, rule_keys: set[str], *, force: bool) -> dict[str, dict[str, str]]:
+    remaining_blocks: dict[str, dict[str, str]] = {}
     for key, entry in sorted(manifest.blocks.items()):
         target = abs_from_home(key)
         if key not in rule_keys:
@@ -1194,17 +1223,13 @@ def plan_uninstall(
         if not new_text.strip():
             plan.actions.append(Action("remove", "rules", key, None, "uninstall"))
         else:
-            plan.actions.append(
-                Action("update", "rules", key, new_text.encode("utf-8"), "uninstall block")
-            )
+            plan.actions.append(Action("update", "rules", key, new_text.encode("utf-8"), "uninstall block"))
 
-    remaining = Manifest(
-        repo=manifest.repo, files=remaining_files, blocks=remaining_blocks
-    )
-    return plan, remaining
+    return remaining_blocks
 
 
-def do_uninstall(agents: tuple[str, ...], force: bool, dry_run: bool) -> int:
+def do_uninstall(agents: tuple[str, ...], *, force: bool, dry_run: bool) -> int:
+    """Remove only selected installations with recorded ownership."""
     if not MANIFEST_FILE.is_file():
         if LEGACY_STATE_FILE.is_file() or LEGACY_MANAGED_SKILLS_FILE.is_file():
             print(
@@ -1219,7 +1244,7 @@ def do_uninstall(agents: tuple[str, ...], force: bool, dry_run: bool) -> int:
     if manifest is None:
         print(f"cannot read {MANIFEST_FILE}", file=sys.stderr)
         return 1
-    plan, remaining = plan_uninstall(manifest, agents, force)
+    plan, remaining = plan_uninstall(manifest, agents, force=force)
 
     if dry_run:
         print_plan(plan, dry_run=True)
@@ -1236,10 +1261,7 @@ def do_uninstall(agents: tuple[str, ...], force: bool, dry_run: bool) -> int:
         remove_legacy_state()
 
     if remaining.files or remaining.blocks:
-        print(
-            "\nNOTE: locally modified content was kept and remains recorded "
-            "in the manifest."
-        )
+        print("\nNOTE: locally modified content was kept and remains recorded in the manifest.")
 
     prune_roots = [(TARGETS[agent]["commands"], True) for agent in agents]
     prune_roots.extend((target, True) for target in skill_targets)
@@ -1257,6 +1279,7 @@ def do_uninstall(agents: tuple[str, ...], force: bool, dry_run: bool) -> int:
 
 
 def do_restore(name: str) -> int:
+    """Restore the named backup or the latest available snapshot."""
     if name == "latest":
         if not BACKUP_DIR.is_dir():
             sys.exit("no backups found.")
@@ -1295,6 +1318,7 @@ def do_restore(name: str) -> int:
 
 
 def print_inventory(repo: Path) -> None:
+    """Show the distribution contents available in the source tree."""
     print("inventory")
     print(f"  rules     {plural(len(doc_files(repo)), 'doc')}")
     print(f"  skills    {plural(len(skill_dirs(repo)), 'skill')}")
@@ -1302,12 +1326,11 @@ def print_inventory(repo: Path) -> None:
 
 
 def read_installed_revision() -> str:
+    """Look up the installed revision, including legacy state."""
     if MANIFEST_FILE.is_file():
         try:
-            return Manifest.from_json(
-                MANIFEST_FILE.read_text(encoding="utf-8")
-            ).repo or "(none)"
-        except (json.JSONDecodeError, ValueError):
+            return Manifest.from_json(MANIFEST_FILE.read_text(encoding="utf-8")).repo or "(none)"
+        except (TypeError, ValueError):
             return "(invalid manifest)"
     if LEGACY_STATE_FILE.is_file():
         return LEGACY_STATE_FILE.read_text(encoding="utf-8").strip() or "(none)"
@@ -1350,10 +1373,12 @@ class CheckReport:
 
     @property
     def integrity_drift(self) -> bool:
+        """Return whether local files diverge from recorded ownership."""
         return bool(self.modified or self.missing or self.unexpected)
 
     @property
     def sync_required(self) -> bool:
+        """Return whether the source requires an installation update."""
         return bool(self.new or self.outdated or self.obsolete)
 
 
@@ -1363,11 +1388,12 @@ def try_load_manifest() -> Manifest | None:
         return None
     try:
         return Manifest.from_json(MANIFEST_FILE.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, ValueError):
+    except (OSError, TypeError, ValueError):
         return None
 
 
 def check_installation(repo: Path, manifest: Manifest) -> CheckReport:
+    """Check source changes separately from local modifications."""
     report = CheckReport()
     desired_files = desired_file_hashes(repo)
     desired_blocks = desired_block_hashes(repo)
@@ -1382,6 +1408,12 @@ def check_installation(repo: Path, manifest: Manifest) -> CheckReport:
             elif entry.get("sha256") != desired[key]:
                 report.outdated.append(key)
 
+    _check_recorded_paths(manifest, report)
+    _check_unrecorded_paths(manifest, report, desired_files, desired_blocks, roots)
+    return report
+
+
+def _check_recorded_paths(manifest: Manifest, report: CheckReport) -> None:
     for relative, entry in sorted(manifest.files.items()):
         target = abs_from_home(relative)
         if not target.is_file():
@@ -1401,6 +1433,14 @@ def check_installation(repo: Path, manifest: Manifest) -> CheckReport:
         if sha256_bytes(block_body(text).encode("utf-8")) != entry.get("sha256"):
             report.modified.append(key)
 
+
+def _check_unrecorded_paths(
+    manifest: Manifest,
+    report: CheckReport,
+    desired_files: dict[str, str],
+    desired_blocks: dict[str, str],
+    roots: tuple[Path, ...],
+) -> None:
     for relative in sorted(desired_files):
         if relative in manifest.files:
             continue
@@ -1417,8 +1457,6 @@ def check_installation(repo: Path, manifest: Manifest) -> CheckReport:
         if target.is_file() and has_block(target.read_text(encoding="utf-8")):
             report.unexpected.append(key)
 
-    return report
-
 
 def read_upstream_sha(repo: Path) -> str | None:
     """Fetch and resolve the upstream short SHA, or ``None`` when unavailable."""
@@ -1433,6 +1471,7 @@ def read_upstream_sha(repo: Path) -> str | None:
 
 
 def do_check() -> int:
+    """Report upstream currency and fail on integrity or synchronization drift."""
     repo = resolve_repo(pull=False)
     installed = read_installed_revision()
     upstream_sha = read_upstream_sha(repo)
@@ -1485,6 +1524,7 @@ def do_check() -> int:
 
 
 def main() -> int:
+    """Dispatch the selected installer operation."""
     parser = argparse.ArgumentParser(description="Distribute local AI rules.")
     parser.add_argument(
         "--check",
@@ -1529,8 +1569,8 @@ def main() -> int:
 
     agents = selected_agents(args.agents)
     if args.uninstall:
-        return do_uninstall(agents, args.force, args.dry_run)
-    return do_sync(args.force, agents, args.dry_run)
+        return do_uninstall(agents, force=args.force, dry_run=args.dry_run)
+    return do_sync(force=args.force, agents=agents, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":

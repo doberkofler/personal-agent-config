@@ -4,6 +4,7 @@ The audited snapshot is pinned by commit SHA, so the comparison is deterministic
 The test downloads the snapshot tarball; when the network is unavailable it skips
 rather than reporting a false failure.
 """
+
 from __future__ import annotations
 
 import io
@@ -41,17 +42,14 @@ def _section(text: str, heading: str) -> str:
 def _verbatim_entries() -> list[tuple[str, str, str]]:
     """Return ``(name, sha, upstream_path)`` for each Verbatim skill bullet."""
     body = _section(PROVENANCE.read_text(encoding="utf-8"), "### Verbatim skills")
-    return [
-        (name.strip("`"), sha, path)
-        for name, sha, path in _VERBATIM_LINK.findall(body)
-    ]
+    return [(name.strip("`"), sha, path) for name, sha, path in _VERBATIM_LINK.findall(body)]
 
 
 class VerbatimProvenanceTests(unittest.TestCase):
     def test_verbatim_skills_share_audited_snapshot(self) -> None:
         audited = _AUDITED_SNAPSHOT.search(PROVENANCE.read_text(encoding="utf-8"))
-        self.assertIsNotNone(audited, "audited snapshot reference not found")
-        assert audited is not None
+        if audited is None:
+            self.fail("audited snapshot reference not found")
         entries = _verbatim_entries()
         self.assertTrue(entries, "no Verbatim skills parsed from PROVENANCE.md")
         for _, sha, _ in entries:
@@ -78,12 +76,12 @@ class VerbatimProvenanceTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         target = Path(tmp.name)
         try:
-            with urllib.request.urlopen(
-                SNAPSHOT_URL.format(sha=sha), timeout=60
-            ) as response:
+            url = SNAPSHOT_URL.format(sha=sha)
+            with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - Fixed HTTPS origin and hex SHA.
                 payload = response.read()
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
-            raise unittest.SkipTest(f"network unavailable: {exc}") from exc
+            msg = f"network unavailable: {exc}"
+            raise unittest.SkipTest(msg) from exc
         with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as tar:
             tar.extractall(target, filter="data")
         return target

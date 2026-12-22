@@ -1,8 +1,12 @@
 """Shared release tag format for the maintainer command and CI builder."""
+
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 STABLE_VERSION_FORMAT = r"v([0-9]+)\.([0-9]+)\.([0-9]+)"
 STABLE_VERSION_PATTERN = re.compile(STABLE_VERSION_FORMAT)
@@ -10,6 +14,7 @@ VERSION_PATTERN = re.compile(rf"{STABLE_VERSION_FORMAT}(?:[-+][0-9A-Za-z.-]+)?")
 
 
 def is_release_version(version: str) -> bool:
+    """Accept version tags with an optional prerelease or build suffix."""
     return VERSION_PATTERN.fullmatch(version) is not None
 
 

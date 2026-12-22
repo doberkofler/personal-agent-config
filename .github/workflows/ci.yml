@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
 
 jobs:
@@ -15,5 +15,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Installer behavior and repository standards
-        run: python3 -m unittest discover -s tests -t . -v
+      - name: Install Python quality tools
+        run: python -m pip install -r requirements-quality.txt
+
+      - name: Verify Python and repository standards
+        run: python -m scripts.verify_python

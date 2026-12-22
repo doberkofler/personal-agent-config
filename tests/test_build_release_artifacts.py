@@ -3,6 +3,7 @@
 The script builds from ``git archive HEAD``, so these tests exercise the real
 release path against the repository checkout without writing into it.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -12,6 +13,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from typing import override
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_SCRIPT = REPO_ROOT / "scripts" / "build-release-artifacts.py"
@@ -19,15 +21,18 @@ VERSION = "v0.0.0-test"
 
 
 def build_artifacts(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Run the builder against the checkout and preserve its exit status."""
+    return subprocess.run(  # noqa: S603 - Only invoke the repository's builder.
         [sys.executable, str(BUILD_SCRIPT), *args],
         cwd=str(REPO_ROOT),
+        check=False,
         capture_output=True,
         text=True,
     )
 
 
 class BuildReleaseArtifactsTests(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -44,9 +49,7 @@ class BuildReleaseArtifactsTests(unittest.TestCase):
 
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         self.assertIn(digest, result.stdout)
-        self.assertEqual(
-            f"{digest}  {archive.name}\n", checksums.read_text(encoding="utf-8")
-        )
+        self.assertEqual(f"{digest}  {archive.name}\n", checksums.read_text(encoding="utf-8"))
 
     def test_archive_contains_tracked_content_at_release_root(self) -> None:
         result = build_artifacts("--version", VERSION, "--output", str(self.output))

@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+
+python="$PWD/.venv-quality/bin/python"
+if [ ! -x "$python" ]; then
+    python="$PWD/.venv-quality/Scripts/python.exe"
+fi
+if [ ! -x "$python" ]; then
+    echo "Missing .venv-quality. See Verification in README.md." >&2
+    exit 1
+fi
+
+snapshot=$(mktemp -d)
+trap 'rm -rf "$snapshot"' EXIT
+unset $(git rev-parse --local-env-vars)
+git clone --quiet --shared --no-checkout . "$snapshot"
+cd "$snapshot"
+if [ "$1" = staged ]; then
+    # git archive HEAD needs a commit representing the exact index.
+    commit=$(git -c user.name=Verification -c user.email=verify@example.invalid commit-tree "$2" -m Verification)
+else
+    commit=$2
+fi
+git -c core.hooksPath=/dev/null checkout --quiet --detach "$commit"
+"$python" -m scripts.verify_python

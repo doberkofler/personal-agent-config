@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Build the release archive and checksum in CI without modifying Git refs.
 
 The release workflow runs this on a ``v*`` tag. It writes two files into the
@@ -13,6 +12,7 @@ committed, tracked content and is reproducible from the tag.
 Usage:
     python3 scripts/build-release-artifacts.py --version v1.0.0 --output dist
 """
+
 from __future__ import annotations
 
 import argparse
@@ -20,8 +20,13 @@ import hashlib
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from release_version import is_release_version
+if TYPE_CHECKING:
+    from scripts.release_version import is_release_version
+else:
+    # Direct execution puts scripts/ on the import path.
+    from release_version import is_release_version
 
 ARCHIVE_STEM = "personal-agent-config-"
 CHECKSUM_NAME = "SHA256SUMS"
@@ -43,8 +48,8 @@ def build(version: str, output: Path, repo: Path = REPO_ROOT) -> tuple[Path, Pat
     target = output / name
     prefix = f"{ARCHIVE_STEM}{version}/"
 
-    result = subprocess.run(
-        [
+    result = subprocess.run(  # noqa: S603 - Fixed archive operation with a validated tag.
+        [  # noqa: S607 - Use the build runner's Git on PATH.
             "git",
             "archive",
             "--format=tar.gz",
@@ -54,6 +59,7 @@ def build(version: str, output: Path, repo: Path = REPO_ROOT) -> tuple[Path, Pat
             "HEAD",
         ],
         cwd=str(repo),
+        check=False,
         capture_output=True,
         text=True,
     )
@@ -67,15 +73,10 @@ def build(version: str, output: Path, repo: Path = REPO_ROOT) -> tuple[Path, Pat
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Build the release archive and its SHA-256 checksum."
-    )
-    parser.add_argument(
-        "--version", required=True, help="release tag, for example v1.0.0"
-    )
-    parser.add_argument(
-        "--output", type=Path, default=REPO_ROOT / "dist", help="output directory"
-    )
+    """Parse the release tag and output directory and report artifact paths."""
+    parser = argparse.ArgumentParser(description="Build the release archive and its SHA-256 checksum.")
+    parser.add_argument("--version", required=True, help="release tag, for example v1.0.0")
+    parser.add_argument("--output", type=Path, default=REPO_ROOT / "dist", help="output directory")
     args = parser.parse_args()
 
     target, checksums, digest = build(args.version, args.output)

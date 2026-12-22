@@ -5,6 +5,7 @@ the script with ``HOME`` pointed at a temporary directory therefore exercises
 the real code path without touching the operator's home directory. The source
 tree is also a temporary fixture, so tests never clone or pull.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -14,6 +15,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT_NAME = "sync_ai_rules.py"
@@ -66,10 +68,20 @@ def snapshot(root: Path, relatives: tuple[Path, ...]) -> dict[str, str]:
     return state
 
 
+class InstalledManifest(TypedDict):
+    """Fields asserted by the installer integration tests."""
+
+    version: int
+    repo: str
+    files: dict[str, dict[str, str]]
+    blocks: dict[str, dict[str, str]]
+
+
 class InstallerFixture:
     """A temporary source repository plus a temporary ``HOME``."""
 
     def __init__(self, root: Path) -> None:
+        """Copy the entry point into a fresh source tree with an isolated home."""
         self.root = root
         self.src = root / "src"
         self.home = root / "home"
@@ -81,12 +93,15 @@ class InstallerFixture:
 
     # -- source mutation -------------------------------------------------
     def set_doc(self, name: str, text: str) -> None:
+        """Create or replace a source rule."""
         (self.src / "docs" / name).write_text(text, encoding="utf-8")
 
     def remove_doc(self, name: str) -> None:
+        """Delete a rule from the source tree."""
         (self.src / "docs" / name).unlink()
 
     def set_skill(self, name: str, files: dict[str, str]) -> None:
+        """Replace an entire skill, including nested resources."""
         skill = self.src / "skills" / name
         if skill.exists():
             shutil.rmtree(skill)
@@ -96,23 +111,29 @@ class InstallerFixture:
             target.write_text(text, encoding="utf-8")
 
     def remove_skill(self, name: str) -> None:
+        """Remove a source skill and its resources."""
         shutil.rmtree(self.src / "skills" / name)
 
     def set_command(self, name: str, text: str) -> None:
+        """Create or replace a source command."""
         (self.src / "commands" / name).write_text(text, encoding="utf-8")
 
     def remove_command(self, name: str) -> None:
+        """Delete a command from the source tree."""
         (self.src / "commands" / name).unlink()
 
     # -- execution -------------------------------------------------------
     def run(self, *args: str) -> subprocess.CompletedProcess[str]:
+        """Run the installer with all home-relative targets inside the fixture."""
         env = os.environ.copy()
         env["HOME"] = str(self.home)
+        env["USERPROFILE"] = str(self.home)
         for variable in ("XDG_CONFIG_HOME", "XDG_DATA_HOME"):
             env.pop(variable, None)
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603 - Execute the fixture's installer with the test interpreter.
             [sys.executable, str(self.src / SCRIPT_NAME), *args],
             cwd=str(self.src),
+            check=False,
             env=env,
             capture_output=True,
             text=True,
@@ -120,24 +141,35 @@ class InstallerFixture:
 
     # -- installed paths -------------------------------------------------
     def rules(self, agent: str) -> Path:
+        """Locate the installed global rules for an agent."""
         return self.home / RULE_PATHS[agent]
 
     def commands_dir(self, agent: str) -> Path:
+        """Locate an agent's installed commands."""
         return self.home / COMMAND_DIRS[agent]
 
     def skill(self, directory: Path, name: str) -> Path:
+        """Locate a skill in one of the shared installation directories."""
         return self.home / directory / name
 
     # -- manifest --------------------------------------------------------
     def manifest_file(self) -> Path:
+        """Locate the fixture's installation record."""
         return self.home / ".ai-rules" / "manifest.json"
 
-    def manifest(self) -> dict[str, object]:
-        return json.loads(self.manifest_file().read_text(encoding="utf-8"))
+    def manifest(self) -> InstalledManifest:
+        """Read the recorded fields independently of the production parser."""
+        data: object = json.loads(self.manifest_file().read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            msg = "Expected an installation manifest object"
+            raise TypeError(msg)
+        return InstalledManifest(version=data["version"], repo=data["repo"], files=data["files"], blocks=data["blocks"])
 
     def backups_dir(self) -> Path:
+        """Locate the fixture's backup directory."""
         return self.home / ".ai-rules" / "backups"
 
     def latest_backup(self) -> Path:
+        """Find the last backup by its sortable directory name."""
         candidates = sorted(p for p in self.backups_dir().iterdir() if p.is_dir())
         return candidates[-1]

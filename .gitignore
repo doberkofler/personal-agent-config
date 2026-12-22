@@ -2,3 +2,8 @@
 .vscode/
 __pycache__/
 dist/
+.venv-quality/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*

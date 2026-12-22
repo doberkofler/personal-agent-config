@@ -4,6 +4,7 @@ Each ``*_errors`` function returns a list of human-readable problems. An empty
 list means the repository satisfies that standard. The validators only inspect
 tracked Markdown, so temporary untracked files never affect CI.
 """
+
 from __future__ import annotations
 
 import re
@@ -23,8 +24,9 @@ DESCRIPTION_MAX_LENGTH = 1024
 def tracked_markdown(root: Path = REPO_ROOT) -> list[Path]:
     """Return tracked Markdown paths, falling back to the working tree."""
     result = subprocess.run(
-        ["git", "ls-files", "*.md"],
+        ["git", "ls-files", "*.md"],  # noqa: S607 - Use the checkout's Git on PATH.
         cwd=str(root),
+        check=False,
         capture_output=True,
         text=True,
     )
@@ -81,12 +83,8 @@ def frontmatter_errors(root: Path = REPO_ROOT) -> list[str]:
     errors: list[str] = []
     for path in tracked_markdown(root):
         rel = path.relative_to(root)
-        is_command = len(rel.parts) == 2 and rel.parts[0] == "commands"
-        is_skill = (
-            len(rel.parts) == 3
-            and rel.parts[0] == "skills"
-            and path.name == "SKILL.md"
-        )
+        is_command = rel.parent == Path("commands")
+        is_skill = rel.parent.parent == Path("skills") and path.name == "SKILL.md"
         if not (is_command or is_skill):
             continue
 
@@ -104,20 +102,12 @@ def frontmatter_errors(root: Path = REPO_ROOT) -> list[str]:
 
         expected = rel.parts[1]
         if data.get("name") != expected:
-            errors.append(
-                f"{rel}: frontmatter name {data.get('name')!r} "
-                f"must match directory {expected!r}"
-            )
+            errors.append(f"{rel}: frontmatter name {data.get('name')!r} must match directory {expected!r}")
         description = data.get("description", "").strip("'\"")
         if len(description) > DESCRIPTION_MAX_LENGTH:
-            errors.append(
-                f"{rel}: description is {len(description)} characters "
-                f"(limit {DESCRIPTION_MAX_LENGTH})"
-            )
+            errors.append(f"{rel}: description is {len(description)} characters (limit {DESCRIPTION_MAX_LENGTH})")
         if data.get("disable-model-invocation") not in (None, "true"):
-            errors.append(
-                f"{rel}: 'disable-model-invocation' must be 'true' when present"
-            )
+            errors.append(f"{rel}: 'disable-model-invocation' must be 'true' when present")
     return errors
 
 
@@ -140,29 +130,25 @@ def markdown_structure_errors(root: Path = REPO_ROOT) -> list[str]:
         if not text.endswith("\n"):
             errors.append(f"{rel}: does not end with a newline")
 
-        fence_count = sum(
-            1 for line in text.splitlines() if line.lstrip().startswith("```")
-        )
+        fence_count = sum(1 for line in text.splitlines() if line.lstrip().startswith("```"))
         if fence_count % 2:
             errors.append(f"{rel}: has an unclosed fenced code block")
 
-        in_fence = False
-        previous_level = 0
-        for number, line in enumerate(text.splitlines(), start=1):
-            if line.lstrip().startswith("```"):
-                in_fence = not in_fence
-                continue
-            if in_fence:
-                continue
-            match = _HEADING.match(line)
-            if not match:
-                continue
-            level = len(match.group(1))
-            if previous_level and level > previous_level + 1:
-                errors.append(
-                    f"{rel}:{number}: heading jumps from h{previous_level} to h{level}"
-                )
-            previous_level = level
+        errors.extend(_heading_errors(rel, text))
+    return errors
+
+
+def _heading_errors(rel: Path, text: str) -> list[str]:
+    errors: list[str] = []
+    previous_level = 0
+    for number, line in enumerate(strip_fenced_code(text).splitlines(), start=1):
+        match = _HEADING.match(line)
+        if not match:
+            continue
+        level = len(match.group(1))
+        if previous_level and level > previous_level + 1:
+            errors.append(f"{rel}:{number}: heading jumps from h{previous_level} to h{level}")
+        previous_level = level
     return errors
 
 
@@ -177,9 +163,7 @@ def internal_link_errors(root: Path = REPO_ROOT) -> list[str]:
             if not target:
                 continue
             target = target.split()[0].strip("<>")
-            if target.startswith(
-                ("http://", "https://", "mailto:", "#", "tel:", "data:")
-            ):
+            if target.startswith(("http://", "https://", "mailto:", "#", "tel:", "data:")):
                 continue
             relative = target.split("#", 1)[0]
             if not relative:
@@ -209,17 +193,12 @@ def provenance_errors(root: Path = REPO_ROOT) -> list[str]:
             if not _mentions(text, skill.name):
                 errors.append(f"PROVENANCE.md does not cover skill: {skill.name}")
 
-    docs = root / "docs"
-    if docs.is_dir():
-        for doc in sorted(docs.glob("*.md")):
-            if not _mentions(text, doc.name):
-                errors.append(f"PROVENANCE.md does not cover document: {doc.name}")
-
-    commands = root / "commands"
-    if commands.is_dir():
-        for command in sorted(commands.glob("*.md")):
-            if not _mentions(text, command.name):
-                errors.append(f"PROVENANCE.md does not cover command: {command.name}")
+    for directory, kind in (("docs", "document"), ("commands", "command")):
+        errors.extend(
+            f"PROVENANCE.md does not cover {kind}: {path.name}"
+            for path in sorted((root / directory).glob("*.md"))
+            if not _mentions(text, path.name)
+        )
     return errors
 
 
@@ -230,17 +209,12 @@ def distributed_files(root: Path = REPO_ROOT) -> list[Path]:
         files.extend(sorted(root.glob(pattern)))
     skills = root / "skills"
     if skills.is_dir():
-        files.extend(
-            skill / "SKILL.md"
-            for skill in sorted(skills.iterdir())
-            if (skill / "SKILL.md").is_file()
-        )
+        files.extend(skill / "SKILL.md" for skill in sorted(skills.iterdir()) if (skill / "SKILL.md").is_file())
     return files
 
 
 def readme_index_errors(root: Path = REPO_ROOT) -> list[str]:
     """Validate that every distributed file is linked from the README index."""
-    errors: list[str] = []
     readme = root / "README.md"
     if not readme.is_file():
         return ["README.md is missing"]
@@ -256,12 +230,11 @@ def readme_index_errors(root: Path = REPO_ROOT) -> list[str]:
         relative = target.split("#", 1)[0]
         if relative:
             targets.add((readme.parent / relative).resolve())
-    for path in distributed_files(root):
-        if path.resolve() not in targets:
-            errors.append(
-                f"README.md does not link distributed file: {path.relative_to(root)}"
-            )
-    return errors
+    return [
+        f"README.md does not link distributed file: {path.relative_to(root)}"
+        for path in distributed_files(root)
+        if path.resolve() not in targets
+    ]
 
 
 def all_errors(root: Path = REPO_ROOT) -> dict[str, list[str]]:

@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+verified=""
+while read -r local_ref oid remote_ref remote_oid; do
+    case "$remote_ref" in
+        refs/heads/*|refs/tags/*) ;;
+        *) continue ;;
+    esac
+    [ "$local_ref" != "(delete)" ] || continue
+    commit=$(git rev-parse --verify "${oid}^{commit}")
+    case " $verified " in
+        *" $commit "*) continue ;;
+    esac
+    echo "Verifying $remote_ref at $commit" >&2
+    sh .githooks/verify-snapshot commit "$commit" </dev/null
+    verified="$verified $commit"
+done

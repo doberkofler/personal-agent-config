@@ -1,4 +1,5 @@
 """Static repository standards: Markdown, frontmatter, links, provenance."""
+
 from __future__ import annotations
 
 import tempfile
@@ -57,9 +58,7 @@ class IdentityTests(unittest.TestCase):
         builder_path = "scripts/build-release-artifacts.py"
         builder = (root / builder_path).read_text(encoding="utf-8")
         readme = (root / "README.md").read_text(encoding="utf-8")
-        workflow = (root / ".github" / "workflows" / "release.yml").read_text(
-            encoding="utf-8"
-        )
+        workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 
         self.assertIn(
             'REPO_URL = "https://github.com/doberkofler/personal-agent-config.git"',
@@ -68,9 +67,7 @@ class IdentityTests(unittest.TestCase):
         self.assertIn('ARCHIVE_STEM = "personal-agent-config-"', builder)
         self.assertIn(f"python3 {builder_path} --version", workflow)
         self.assertIn("dist/personal-agent-config-*.tar.gz", workflow)
-        self.assertTrue(
-            readme.startswith("# Personal Agent Configuration\n"), readme[:40]
-        )
+        self.assertTrue(readme.startswith("# Personal Agent Configuration\n"), readme[:40])
         self.assertNotIn("awesome-ai-prompts", readme)
 
 

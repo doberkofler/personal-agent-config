@@ -129,16 +129,37 @@ repository, and review the script before running it.
 
 ### Verification
 
-This repository distributes documentation. It has no Node toolchain and does not compile,
-lint, or test the TypeScript examples. Verify a change with:
+Use Python 3.12 for development. Create the quality environment once:
 
 ```bash
-python3 -m unittest discover -s tests -t .
+python3.12 -m venv .venv-quality
+source .venv-quality/bin/activate
+python -m pip install -r requirements-quality.txt
+git config --local core.hooksPath .githooks
+```
+
+In PowerShell, activate with `.venv-quality\Scripts\Activate.ps1`.
+The Git setting selects the repository hooks for this checkout. Check for existing custom hooks first.
+The pre-commit hook tests a temporary checkout of the staged files, including partially staged changes.
+The pre-push hook checks each distinct outgoing branch or tag tip in isolation.
+It skips deletions and blocks the entire push if any check fails.
+Commit the verification scripts before pushing: older snapshots without them fail verification.
+Local hooks can be bypassed. GitHub Actions runs the same verification on branch pushes, pull requests,
+and before publishing releases. Require the `test` check in branch protection to block merges on failure.
+
+Run these checks in the activated environment:
+
+```bash
+python -m scripts.verify_python
 git diff --check
 python3 sync_ai_rules.py --check
 ```
 
-Distribution integrity and synchronization must both report `ok`.
+Verification checks pinned tool versions, Ruff formatting and linting, strict mypy, and the test suite.
+Coverage includes branches and subprocesses, with an 80% minimum combined score.
+The provenance test downloads a pinned public snapshot from GitHub. Missing tools and skipped required tests fail.
+Distribution integrity and synchronization must both report `ok` after syncing distribution changes.
+The installer needs no quality tools. TypeScript examples remain documentation-only.
 
 ## Cut a release
 

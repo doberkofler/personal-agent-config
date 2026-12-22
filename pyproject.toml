@@ -1,0 +1,60 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+extend-exclude = [".venv-quality"]
+
+[tool.ruff.format]
+line-ending = "lf"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    # Ruff format owns trailing commas and multiline string layout.
+    "COM812", "COM819", "D206", "D300", "ISC001", "ISC002", "Q000", "Q001", "Q002", "Q003",
+    # Use D211 and D212 where the docstring conventions conflict.
+    "D203", "D213",
+    # The repository ships a single LICENSE rather than per-file notices.
+    "CPY001",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# CLI output is part of the interface.
+"release.py" = ["T201"]
+"sync_ai_rules.py" = ["T201"]
+# Preserve the published command's hyphenated filename.
+"scripts/build-release-artifacts.py" = ["N999", "T201"]
+"scripts/verify_python.py" = ["T201"]
+"scripts/run_tests.py" = ["T201"]
+# unittest names describe cases, and assertions use TestCase methods.
+"tests/test_*.py" = ["D101", "D102", "PT009"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+warn_unused_configs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+strict_equality_for_none = true
+strict_bytes = true
+disallow_any_explicit = true
+disallow_any_unimported = true
+disallow_any_decorated = true
+enable_error_code = [
+    "ignore-without-code", "redundant-expr", "truthy-bool", "truthy-iterable",
+    "possibly-undefined", "unused-awaitable", "explicit-override", "mutable-override", "deprecated",
+]
+
+[tool.coverage.run]
+branch = true
+patch = ["subprocess"]
+include = ["*/sync_ai_rules.py", "*/release.py", "*/scripts/*.py"]
+
+[tool.coverage.paths]
+# The integration tests execute copies in temporary source trees and Git repositories.
+source = [".", "*/src", "*/repo"]
+
+[tool.coverage.report]
+fail_under = 80
+precision = 2
+show_missing = true

@@ -1,4 +1,5 @@
 """Exercise the maintainer release command against an isolated Git remote."""
+
 from __future__ import annotations
 
 import os
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import override
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 VERSION = "v1.2.3"
@@ -17,9 +19,10 @@ TAG_REF = f"refs/tags/{VERSION}"
 class ReleaseEntrypointTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "Direct script execution requires POSIX.")
     def test_release_script_runs_directly(self) -> None:
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603 - Exercise the repository's executable entry point.
             [str(REPO_ROOT / "release.py"), "--help"],
             cwd=REPO_ROOT,
+            check=False,
             capture_output=True,
             text=True,
         )
@@ -28,6 +31,7 @@ class ReleaseEntrypointTests(unittest.TestCase):
 
 
 class ReleaseTests(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -50,8 +54,8 @@ class ReleaseTests(unittest.TestCase):
         self.git("push", "origin", "main")
 
     def git(self, *args: str, cwd: Path | None = None) -> str:
-        result = subprocess.run(
-            ["git", *args],
+        result = subprocess.run(  # noqa: S603 - Test-controlled arguments in a disposable repository.
+            ["git", *args],  # noqa: S607 - Exercise the installed Git on PATH.
             cwd=cwd if cwd is not None else self.repo,
             env=self.env,
             check=True,
@@ -61,10 +65,11 @@ class ReleaseTests(unittest.TestCase):
         return result.stdout.strip()
 
     def release(self, answers: str = f"{VERSION}\nyes\n") -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603 - Run the copied release script with the test interpreter.
             [sys.executable, str(self.repo / "release.py")],
             cwd=self.repo,
             env=dict(self.env, PYTHONDONTWRITEBYTECODE="1"),
+            check=False,
             input=answers,
             capture_output=True,
             text=True,
@@ -139,9 +144,14 @@ class ReleaseTests(unittest.TestCase):
         other = self.repo.parent / "other"
         self.git("clone", "--branch", "main", str(self.remote), str(other))
         self.git(
-            "-c", "user.name=Release Test",
-            "-c", "user.email=release-test@example.invalid",
-            "commit", "--allow-empty", "-m", "Advance remote",
+            "-c",
+            "user.name=Release Test",
+            "-c",
+            "user.email=release-test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "Advance remote",
             cwd=other,
         )
         self.git("push", "origin", "main", cwd=other)
