@@ -99,7 +99,6 @@ jobs:
           python -m scripts.benchmark_sessions verify-release \
             --root . \
             --policy benchmarks/policy.json \
-            --reference benchmarks/live-reference.json \
             --history-dir history
           status=$?
           set -e
@@ -113,7 +112,7 @@ jobs:
 
   live-gate:
     needs: gate
-    if: needs.gate.outputs.needs_live == 'true'
+    if: ${{ needs.gate.outputs.needs_live == 'true' && vars.OPENCODE_MODEL != '' }}
     runs-on: ubuntu-latest
     environment: baseline-live
     permissions:
@@ -161,7 +160,6 @@ jobs:
           python -m scripts.benchmark_sessions suite \
             --root . \
             --policy benchmarks/policy.json \
-            --reference benchmarks/live-reference.json \
             --output-dir .baseline/live \
             --opencode "$(command -v opencode)" \
             --model "${OPENCODE_MODEL}" \

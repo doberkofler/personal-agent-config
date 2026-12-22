@@ -15,13 +15,14 @@ Preserve each agent's built-in prompt.
   adherence, and outcomes.
 - [x] Publish trends, flag missing runs, retain sanitized history, and block releases on
   stale, incomplete, or confirmed live regressions.
-- [ ] Run the live OpenCode suite with approved provider credentials and commit the reviewed
-  `benchmarks/live-reference.json` candidate.
+- [ ] Run the three-way live OpenCode suite with `deepseek/deepseek-flash` and approved
+  provider credentials; validate the pinned `benchmarks/reference-revision.txt` baseline.
 - [ ] Extend baseline measurement, reference tracking, and live adapters to Claude Code, Codex,
   and Pi.
 
-**Done when:** The [OpenCode acceptance tests](baseline-ci-plan.md#acceptance-tests) pass, a
-reviewed live reference is committed, and section 4 can reuse the same checks for each agent.
+**Done when:** The [OpenCode acceptance tests](baseline-ci-plan.md#acceptance-tests) pass, the
+three-way live suite has a validated `deepseek/deepseek-flash` baseline, and section 4 can
+reuse the same checks for each agent.
 
 ## 2. Correct the existing rules and documentation
 

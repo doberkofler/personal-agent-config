@@ -11,28 +11,21 @@ if [ ! -x "$python" ]; then
     echo "Missing .venv-quality. See Verification in README.md." >&2
     exit 1
 fi
-if [ -z "${OPENCODE_MODEL:-}" ]; then
-    echo "Set OPENCODE_MODEL to the pinned OpenCode model identifier." >&2
-    exit 1
-fi
+
 opencode="$(command -v opencode || true)"
 if [ -z "$opencode" ]; then
     echo "opencode is not on PATH." >&2
     exit 1
 fi
+model="${OPENCODE_MODEL:-deepseek/deepseek-flash}"
 
 if [ "$#" -eq 0 ]; then
-    if [ ! -f benchmarks/live-reference.json ]; then
-        echo "Missing benchmarks/live-reference.json. Use the Baseline Live bootstrap workflow first." >&2
-        exit 1
-    fi
     exec "$python" -m scripts.benchmark_sessions suite \
         --root . \
         --policy benchmarks/policy.json \
-        --reference benchmarks/live-reference.json \
         --output-dir .baseline/live \
         --opencode "$opencode" \
-        --model "${OPENCODE_MODEL}" \
+        --model "$model" \
         --revision "$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
         --trigger "local"
 fi
@@ -47,7 +40,7 @@ exec "$python" -m scripts.benchmark_sessions run \
     --policy benchmarks/policy.json \
     --output .baseline/live/evidence.json \
     --opencode "$opencode" \
-    --model "${OPENCODE_MODEL}" \
+    --model "$model" \
     --repetitions 1 \
     --case "$1" \
     --revision "$(git rev-parse HEAD 2>/dev/null || echo unknown)" \

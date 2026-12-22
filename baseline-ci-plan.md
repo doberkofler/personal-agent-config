@@ -1,7 +1,8 @@
 # Continuous baseline checks for agent configuration
 
-**Status:** Implemented for OpenCode; external live-reference capture and the first hosted
-GitHub workflow runs remain pending. Claude Code, Codex, and Pi are postponed. Thresholds and
+**Status:** Implemented for OpenCode with a pinned reference Git revision and three-way
+(control, reference, candidate) live comparisons; real provider validation and the first
+hosted GitHub workflow runs remain pending. Claude Code, Codex, and Pi are postponed. Thresholds and
 schedules below are the implemented defaults unless noted as future work.
 
 Catch changes that increase startup context, omit required guidance, or worsen task results.
@@ -87,8 +88,10 @@ Use temporary repositories with fixed initial state. Score observable output, fi
 
 1. Add one adapter per agent. Verify supported noninteractive invocation, trace availability, and token accounting
    against versioned vendor documentation and a smoke test. Keep unsupported measurements explicitly unavailable.
-2. Start a fresh home and session for every case. Run a control with the same project and vendor defaults,
-   then repeat with the distribution installed. Keep the model, settings, and prompt fixed.
+2. Start a fresh home and session for every case. Run control (no configuration), reference
+   (the pinned Git revision in `benchmarks/reference-revision.txt`), and candidate (current tree)
+   variants under the same model, settings, and prompt so model drift is separated from
+   configuration regressions.
 3. Record agent version, model identifier, settings digest, fixture version, input digest, and repetition number.
    Separate initial context from later tool and response tokens. Label estimates and retain their method.
    Record rule discovery before the first edit separately from adherence and task success.
@@ -98,8 +101,9 @@ Use temporary repositories with fixed initial state. Score observable output, fi
    passing fewer than twice. Repeat a flagged case once as a full batch. Block release on a confirmed regression.
    Immediately fail verified loss of required guidance or confirmed truncation.
 5. Mark timeouts, missing credentials, unavailable required telemetry, or mismatched versions as incomplete.
-   Never substitute zero or a passing result. Compare a new agent or model version alongside the pinned version
-   before approving a new reference. Report optional measurements separately.
+   Never substitute zero or a passing result. Compare candidate against the pinned Git revision
+   in the same run; model versions may change because all three variants share the same model.
+   Report optional measurements separately.
 
 ## 3. Connect GitHub Actions and retain history
 

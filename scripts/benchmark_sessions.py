@@ -11,6 +11,7 @@ import base64
 import contextlib
 import fnmatch
 import hashlib
+import io
 import json
 import os
 import queue
@@ -21,6 +22,7 @@ import socket
 import statistics
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -37,11 +39,13 @@ from scripts.benchmark_config import AGENT, BaselineError, Policy, load_policy
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
-LIVE_SCHEMA_VERSION = 1
+LIVE_SCHEMA_VERSION = 2
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CASES = ROOT / "benchmarks" / "cases"
 DEFAULT_POLICY = ROOT / "benchmarks" / "policy.json"
-DEFAULT_LIVE_REFERENCE = ROOT / "benchmarks" / "live-reference.json"
+DEFAULT_MODEL = "deepseek/deepseek-flash"
+VARIANTS = ("control", "reference", "candidate")
+REFERENCE_REVISION_FILE = "benchmarks/reference-revision.txt"
 STARTUP_BUCKETS = ("system", "tools", "agents_global", "agents_local", "skills", "mcp")
 ALLOWED_ENV_PREFIXES = (
     "OPENAI_",
@@ -49,6 +53,7 @@ ALLOWED_ENV_PREFIXES = (
     "GOOGLE_",
     "GEMINI_",
     "DEEPSEEK_",
+    "OLLAMA_",
     "OPENROUTER_",
     "XAI_",
     "AZURE_",
@@ -472,6 +477,39 @@ def _path_digest(paths: Iterable[Path], root: Path) -> str:
     return digest.hexdigest()
 
 
+def reference_revision(root: Path) -> str:
+    """Read the approved full Git SHA that identifies the reference distribution."""
+    path = root / REFERENCE_REVISION_FILE
+    try:
+        revision = path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError) as exc:
+        msg = f"cannot read reference revision: {path}"
+        raise LiveError(msg) from exc
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        _fail(f"reference revision must be a full lowercase Git SHA in {path}")
+    return revision
+
+
+@contextlib.contextmanager
+def _reference_tree(root: Path, revision: str) -> Iterator[Path]:
+    """Export the pinned distribution from Git without touching the working tree."""
+    paths = ("sync_ai_rules.py", "docs", "commands", "skills")
+    result = subprocess.run(  # noqa: S603 - Fixed paths and validated full Git SHA.
+        ["git", "--no-replace-objects", "archive", "--format=tar", f"{revision}^{{commit}}", "--", *paths],  # noqa: S607
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode:
+        _fail(f"cannot export reference revision {revision}: fetch full Git history")
+    with _temporary_directory() as tree, tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
+        for member in archive:
+            if not (member.isdir() or member.isfile()):
+                _fail(f"unsupported entry in reference revision: {member.name}")
+            archive.extract(member, tree, filter="data")
+        yield tree
+
+
 def current_inputs(root: Path, policy: Policy) -> dict[str, str]:
     """Compute digests for every input that invalidates live evidence when changed."""
     distribution_files: list[Path] = []
@@ -485,6 +523,7 @@ def current_inputs(root: Path, policy: Policy) -> dict[str, str]:
         case_files.extend(path for path in cases_dir.rglob("*") if path.is_file())
     scorer = root / "scripts" / "benchmark_sessions.py"
     return {
+        "reference_revision": reference_revision(root),
         "distribution": _path_digest(distribution_files, root),
         "installer": _sha256((root / "sync_ai_rules.py").read_bytes()),
         "cases": _path_digest(case_files, root),
@@ -581,10 +620,10 @@ def parse_evidence(value: object, name: str = "evidence") -> Evidence:
     cases: dict[str, dict[str, tuple[Repetition, ...]]] = {}
     for case_id, raw_variants in cases_obj.items():
         variants = _object(raw_variants, f"{name}.cases.{case_id}")
-        if set(variants) != {"control", "installed"}:
-            _fail(f"{name}.cases.{case_id} must contain control and installed")
+        if set(variants) != set(VARIANTS):
+            _fail(f"{name}.cases.{case_id} must contain control, reference and candidate")
         parsed: dict[str, tuple[Repetition, ...]] = {}
-        for variant in ("control", "installed"):
+        for variant in VARIANTS:
             raw_repetitions = variants[variant]
             if not isinstance(raw_repetitions, list):
                 _fail(f"{name}.cases.{case_id}.{variant} must be a list")
@@ -605,7 +644,7 @@ def parse_evidence(value: object, name: str = "evidence") -> Evidence:
 
 
 def load_evidence(path: Path) -> Evidence:
-    """Read and validate live evidence or a live reference."""
+    """Read and validate live evidence."""
     return parse_evidence(_read_json(path), str(path))
 
 
@@ -698,6 +737,24 @@ def _write_disable_update(home: Path) -> None:
     config_dir = home / ".config" / "opencode"
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / "opencode.json").write_text('{"update":"disable"}\n', encoding="utf-8")
+
+
+def _install_local_auth(home: Path, model: str, source_home: Path | None = None) -> None:
+    """Copy only the selected provider login into the isolated benchmark home."""
+    provider = model.split("/", 1)[0].strip()
+    if not provider or provider == "ollama":
+        return
+    source = (source_home or Path.home()) / ".local" / "share" / "opencode" / "auth.json"
+    try:
+        loaded: object = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(loaded, dict) or provider not in loaded:
+        return
+    target = home / ".local" / "share" / "opencode" / "auth.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({provider: loaded[provider]}), encoding="utf-8")
+    target.chmod(0o600)
 
 
 def _read_lines(stream: Iterable[str], output: queue.Queue[str | None]) -> None:
@@ -843,7 +900,7 @@ def _context_steps(usage: JsonObject) -> TokenTotals | None:
 def _raw_rule_texts(payload: JsonObject) -> tuple[str, ...]:
     texts: list[str] = []
     for candidate in _walk_dicts(payload):
-        if candidate.get("category") != "agents_global":
+        if candidate.get("category") not in ("agents_global", "agents_local"):
             continue
         text = candidate.get("text")
         if isinstance(text, str):
@@ -1072,7 +1129,8 @@ def _run_session(
         home.mkdir()
         _prepare_project(case, project)
         _write_disable_update(home)
-        if variant == "installed":
+        _install_local_auth(home, model)
+        if variant != "control":
             _install_distribution(home, root)
         before = _project_snapshot(project)
 
@@ -1150,13 +1208,13 @@ def _run_session(
                         return _incomplete(repetition_number, "context usage returned no startup buckets")
                     startup_tokens = sum(buckets.get(name, 0) for name in STARTUP_BUCKETS)
                     skill_ids: tuple[str, ...] = ()
-                    if variant == "installed":
+                    if variant != "control":
                         skill_payload = _api_get(port, "/api/skill", password)
                         skill_ids = _skill_ids(skill_payload)
                         raw_obj = _api_object(
                             _api_get(
                                 port,
-                                f"/api/experimental/session/{quoted}/context/raw?includeText=true",
+                                f"/api/experimental/session/{quoted}/context/raw?includePrompt=true",
                                 password,
                             ),
                             "context raw response",
@@ -1221,6 +1279,53 @@ def _resolve_executable(explicit: str | None) -> str:
     return executable
 
 
+def _format_duration(seconds: float) -> str:
+    whole = max(0, int(seconds))
+    hours, remainder = divmod(whole, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours}h{minutes:02d}m"
+    if minutes:
+        return f"{minutes}m{secs:02d}s"
+    return f"{secs}s"
+
+
+class _Progress:
+    """Report session progress and a running ETA to standard error."""
+
+    def __init__(self, total: int) -> None:
+        self.total = total
+        self.completed = 0
+        self.started = time.monotonic()
+
+    def start(self, case_id: str, variant: str, number: int, count: int) -> str:
+        label = f"{case_id} {variant} {number}/{count}"
+        elapsed = time.monotonic() - self.started
+        if self.completed:
+            eta = _format_duration(elapsed / self.completed * (self.total - self.completed))
+        else:
+            eta = "estimating"
+        print(
+            f"[{self.completed + 1}/{self.total}] {label} | elapsed {_format_duration(elapsed)} | ETA {eta}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return label
+
+    def finish(self, label: str, elapsed: float, record: Repetition) -> None:
+        self.completed += 1
+        remaining = self.total - self.completed
+        total_elapsed = time.monotonic() - self.started
+        eta = "0s" if remaining == 0 else _format_duration(total_elapsed / self.completed * remaining)
+        if record.passed is True:
+            outcome = "passed"
+        elif record.passed is False:
+            outcome = "failed"
+        else:
+            outcome = record.status
+        print(f"    {label}: {outcome} in {elapsed:.1f}s | ETA {eta}", file=sys.stderr, flush=True)
+
+
 def run_evidence(
     root: Path,
     policy: Policy,
@@ -1232,42 +1337,52 @@ def run_evidence(
     case_ids: Iterable[str] | None = None,
     cases_dir: Path | None = None,
     timeout: int = DEFAULT_TIMEOUT,
+    show_progress: bool = False,
 ) -> Evidence:
-    """Run fresh control and installed sessions and return compact sanitized evidence."""
+    """Run control, reference and candidate sessions under one model and return compact evidence."""
     if not model.strip():
         _fail("a model identifier is required for live sessions")
     version = _version(executable)
+    if version != policy.vendor_limits.verified_version:
+        _fail(f"OpenCode version mismatch: expected {policy.vendor_limits.verified_version}, found {version}")
     cases = load_cases(cases_dir or root / "benchmarks" / "cases", policy)
     selected = set(case_ids) if case_ids is not None else {case.case_id for case in cases}
     missing_cases = selected - {case.case_id for case in cases}
     if missing_cases:
         _fail(f"unknown case IDs: {', '.join(sorted(missing_cases))}")
-    count = repetitions or policy.live.repetitions
+    count = policy.live.repetitions if repetitions is None else repetitions
     if count < 1:
         _fail("repetitions must be at least 1")
+    inputs = current_inputs(root, policy)
+    selected_cases = [case for case in cases if case.case_id in selected]
+    progress = _Progress(len(selected_cases) * count * len(VARIANTS)) if show_progress else None
     results: dict[str, dict[str, tuple[Repetition, ...]]] = {}
     missing: list[str] = []
-    for case in cases:
-        if case.case_id not in selected:
-            continue
-        variants: dict[str, tuple[Repetition, ...]] = {}
-        for variant in ("control", "installed"):
-            records: list[Repetition] = []
-            for number in range(1, count + 1):
-                record = _run_session(
-                    root=root,
-                    case=case,
-                    variant=variant,
-                    executable=executable,
-                    model=model,
-                    timeout=timeout,
-                    repetition_number=number,
-                )
-                records.append(record)
-                if record.status != "complete":
-                    missing.append(f"{case.case_id}.{variant}:{record.error}")
-            variants[variant] = tuple(records)
-        results[case.case_id] = variants
+    with _reference_tree(root, inputs["reference_revision"]) as reference:
+        for case in selected_cases:
+            per_variant: dict[str, list[Repetition]] = {variant: [] for variant in VARIANTS}
+            for index in range(count):
+                order = VARIANTS[index % len(VARIANTS) :] + VARIANTS[: index % len(VARIANTS)]
+                for variant in order:
+                    label = progress.start(case.case_id, variant, index + 1, count) if progress else ""
+                    session_started = time.monotonic()
+                    record = _run_session(
+                        root=reference if variant == "reference" else root,
+                        case=case,
+                        variant=variant,
+                        executable=executable,
+                        model=model,
+                        timeout=timeout,
+                        repetition_number=index + 1,
+                    )
+                    if progress:
+                        progress.finish(label, time.monotonic() - session_started, record)
+                    per_variant[variant].append(record)
+                    if record.status != "complete":
+                        missing.append(f"{case.case_id}.{variant}:{record.error}")
+            results[case.case_id] = {variant: tuple(items) for variant, items in per_variant.items()}
+    if inputs != current_inputs(root, policy):
+        missing.append("benchmark inputs changed during collection")
     environment = Environment(
         opencode_version=version,
         model=model,
@@ -1277,7 +1392,7 @@ def run_evidence(
     return Evidence(
         status=status,
         environment=environment,
-        inputs=current_inputs(root, policy),
+        inputs=inputs,
         repetitions=count,
         run=run,
         cases=results,
@@ -1292,77 +1407,87 @@ def _median(values: Iterable[int | None]) -> float | None:
     return float(statistics.median(numbers))
 
 
-def evaluate_evidence(candidate: Evidence, reference: Evidence, policy: Policy) -> Evaluation:
-    """Compare complete medians and required guidance against the reference."""
+def _variant_summary(repetitions: tuple[Repetition, ...]) -> JsonObject:
+    return {
+        "startup_tokens": _median(rep.startup_tokens for rep in repetitions),
+        "passes": sum(1 for rep in repetitions if rep.passed),
+        "startup_source": repetitions[0].startup_source if repetitions else None,
+        "session_tokens": None
+        if not repetitions or repetitions[0].session_tokens is None
+        else repetitions[0].session_tokens.to_obj(),
+        "rules_observed": [rep.rules_observed for rep in repetitions],
+        "missing_rules": sorted({rule for rep in repetitions for rule in rep.missing_rules}),
+        "skills_loaded": sorted({skill for rep in repetitions for skill in rep.skills_loaded}),
+        "skill_ids": list(repetitions[0].skill_ids) if repetitions else [],
+    }
+
+
+def evaluate_evidence(
+    evidence: Evidence,
+    policy: Policy,
+    *,
+    case_ids: Iterable[str] | None = None,
+) -> Evaluation:
+    """Compare candidate and reference distributions measured under the same model."""
     violations: list[JsonObject] = []
     missing: list[str] = []
     flags: list[str] = []
     case_rows: dict[str, JsonObject] = {}
-    mismatch = (
-        candidate.environment.opencode_version != reference.environment.opencode_version
-        or candidate.environment.model != reference.environment.model
-    )
-    if mismatch:
+    if evidence.environment.opencode_version != policy.vendor_limits.verified_version:
         missing.append(
-            "version mismatch: candidate "
-            f"{candidate.environment.opencode_version}/{candidate.environment.model} differs from reference "
-            f"{reference.environment.opencode_version}/{reference.environment.model}"
+            f"version mismatch: evidence {evidence.environment.opencode_version} differs from policy "
+            f"{policy.vendor_limits.verified_version}"
         )
-    if candidate.status != "complete":
-        missing.extend(candidate.missing or ("candidate evidence is incomplete",))
+    if evidence.status != "complete":
+        missing.extend(evidence.missing or ("live evidence is incomplete",))
+    selected = tuple(case_ids) if case_ids is not None else policy.live.required_cases
     startup_guidance_bad = False
-    for case_id in policy.live.required_cases:
+    for case_id in selected:
         row: JsonObject = {}
         case_missing = False
-        if case_id not in candidate.cases or case_id not in reference.cases:
-            missing.append(f"{case_id}: missing from candidate or reference evidence")
-            case_rows[case_id] = {"status": "incomplete", "flags": [], "missing": True}
+        if case_id not in evidence.cases:
+            missing.append(f"{case_id}: missing from live evidence")
+            case_rows[case_id] = {"status": "incomplete", "variants": {}, "missing": True}
             continue
         variants: dict[str, JsonObject] = {}
-        for variant in ("control", "installed"):
-            cand_reps = candidate.cases[case_id].get(variant, ())
-            ref_reps = reference.cases[case_id].get(variant, ())
-            if len(cand_reps) < policy.live.repetitions or any(rep.status != "complete" for rep in cand_reps):
+        for variant in VARIANTS:
+            reps = evidence.cases[case_id].get(variant, ())
+            if len(reps) < policy.live.repetitions or any(rep.status != "complete" for rep in reps):
                 missing.append(f"{case_id}.{variant}: fewer than {policy.live.repetitions} complete repetitions")
                 case_missing = True
                 variants[variant] = {"status": "incomplete"}
                 continue
-            if any(rep.status != "complete" for rep in ref_reps) or not ref_reps:
-                missing.append(f"{case_id}.{variant}: reference repetitions are incomplete")
-                case_missing = True
-                variants[variant] = {"status": "incomplete"}
-                continue
-            cand_passes = sum(1 for rep in cand_reps if rep.passed)
-            ref_passes = sum(1 for rep in ref_reps if rep.passed)
-            cand_median = _median(rep.startup_tokens for rep in cand_reps)
-            ref_median = _median(rep.startup_tokens for rep in ref_reps)
-            variants[variant] = {
-                "startup_tokens": cand_median,
-                "reference_startup_tokens": ref_median,
-                "passes": cand_passes,
-                "reference_passes": ref_passes,
-                "startup_source": cand_reps[0].startup_source,
-                "session_tokens": None if cand_reps[0].session_tokens is None else cand_reps[0].session_tokens.to_obj(),
-                "rules_observed": [rep.rules_observed for rep in cand_reps],
-                "missing_rules": sorted({rule for rep in cand_reps for rule in rep.missing_rules}),
-                "skills_loaded": sorted({skill for rep in cand_reps for skill in rep.skills_loaded}),
-                "skill_ids": list(cand_reps[0].skill_ids),
-            }
-            if variant == "installed":
-                if cand_median is not None and ref_median is not None:
-                    delta = cand_median - ref_median
-                    threshold = max(
-                        ref_median * policy.live.startup_growth_percent / 100.0, policy.live.startup_growth_tokens
+            variants[variant] = _variant_summary(reps)
+        row["variants"] = variants
+        if not case_missing:
+            ref_reps = evidence.cases[case_id]["reference"]
+            cand_reps = evidence.cases[case_id]["candidate"]
+            ref = variants["reference"]
+            cand = variants["candidate"]
+            ref_median = ref.get("startup_tokens")
+            cand_median = cand.get("startup_tokens")
+            ref_passes = ref.get("passes")
+            cand_passes = cand.get("passes")
+            if (
+                isinstance(ref_median, (int, float))
+                and isinstance(cand_median, (int, float))
+                and isinstance(ref_passes, int)
+                and isinstance(cand_passes, int)
+            ):
+                delta = cand_median - ref_median
+                threshold = max(
+                    ref_median * policy.live.startup_growth_percent / 100.0,
+                    policy.live.startup_growth_tokens,
+                )
+                if delta > threshold:
+                    flags.append(f"{case_id}:startup_tokens")
+                    violations.append(
+                        {
+                            "code": "startup_tokens_regressed",
+                            "target": f"{AGENT}.{case_id}",
+                            "message": f"median startup tokens rose {ref_median} -> {cand_median}",
+                        }
                     )
-                    if delta > threshold:
-                        flags.append(f"{case_id}:startup_tokens")
-                        violations.append(
-                            {
-                                "code": "startup_tokens_regressed",
-                                "target": f"{AGENT}.{case_id}",
-                                "message": f"median startup tokens rose {ref_median} -> {cand_median}",
-                            }
-                        )
                 if ref_passes >= policy.live.min_pass_repetitions and cand_passes < policy.live.min_pass_repetitions:
                     flags.append(f"{case_id}:task_pass")
                     violations.append(
@@ -1372,22 +1497,22 @@ def evaluate_evidence(candidate: Evidence, reference: Evidence, policy: Policy) 
                             "message": f"task passes fell from {ref_passes} to {cand_passes}",
                         }
                     )
-                if any(not rep.rules_available for rep in cand_reps):
-                    missing.append(f"{case_id}.installed: rule discovery telemetry unavailable")
+            for variant, reps_for_variant in (("reference", ref_reps), ("candidate", cand_reps)):
+                if any(not rep.rules_available for rep in reps_for_variant):
+                    missing.append(f"{case_id}.{variant}: rule discovery telemetry unavailable")
                     case_missing = True
                 elif any(
                     not rep.rules_observed or rep.global_guidelines_copies != 1 or rep.missing_rules
-                    for rep in cand_reps
+                    for rep in reps_for_variant
                 ):
                     startup_guidance_bad = True
                     violations.append(
                         {
                             "code": "required_guidance_missing",
                             "target": f"{AGENT}.{case_id}",
-                            "message": "installed global guidance was missing, duplicated, or incomplete",
+                            "message": f"{variant} global guidance was missing, duplicated, or incomplete",
                         }
                     )
-        row["variants"] = variants
         if case_missing:
             row["status"] = "incomplete"
         elif any(flag.startswith(f"{case_id}:") for flag in flags):
@@ -1406,8 +1531,8 @@ def evaluate_evidence(candidate: Evidence, reference: Evidence, policy: Policy) 
         status = "incomplete"
     return Evaluation(
         status=status,
-        environment=candidate.environment,
-        inputs=candidate.inputs,
+        environment=evidence.environment,
+        inputs=evidence.inputs,
         cases=case_rows,
         violations=tuple(violations),
         flagged=tuple(sorted({flag.split(":", 1)[0] for flag in flags})),
@@ -1506,11 +1631,6 @@ def _run_metadata(args: argparse.Namespace, started: str, completed: str) -> Run
 def _suite(args: argparse.Namespace) -> int:
     root = args.root
     policy = load_policy(args.policy or root / "benchmarks" / "policy.json")
-    reference_path = args.reference or root / "benchmarks" / "live-reference.json"
-    if not reference_path.is_file():
-        print(f"live reference is missing: {reference_path}", file=sys.stderr)
-        return 1
-    reference = load_evidence(reference_path)
     executable = _resolve_executable(args.opencode)
     started = args.started_at or _now()
     initial_evidence = run_evidence(
@@ -1521,10 +1641,11 @@ def _suite(args: argparse.Namespace) -> int:
         run=_run_metadata(args, started, _now()),
         cases_dir=args.cases_dir,
         timeout=args.timeout,
+        show_progress=True,
     )
     output_dir = args.output_dir
     _write_json(output_dir / "initial-evidence.json", initial_evidence.to_obj())
-    initial = evaluate_evidence(initial_evidence, reference, policy)
+    initial = evaluate_evidence(initial_evidence, policy)
     _write_json(output_dir / "initial-evaluation.json", initial.to_obj())
     retry_evaluation: Evaluation | None = None
     retry_evidence: Evidence | None = None
@@ -1538,9 +1659,10 @@ def _suite(args: argparse.Namespace) -> int:
             case_ids=initial.flagged,
             cases_dir=args.cases_dir,
             timeout=args.timeout,
+            show_progress=True,
         )
         _write_json(output_dir / "retry-evidence.json", retry_evidence.to_obj())
-        retry_evaluation = evaluate_evidence(retry_evidence, reference, policy)
+        retry_evaluation = evaluate_evidence(retry_evidence, policy, case_ids=initial.flagged)
         _write_json(output_dir / "retry-evaluation.json", retry_evaluation.to_obj())
     decision = confirm(
         initial,
@@ -1556,9 +1678,7 @@ def _suite(args: argparse.Namespace) -> int:
 
 def _evaluate_command(args: argparse.Namespace) -> int:
     policy = load_policy(args.policy or DEFAULT_POLICY)
-    candidate = load_evidence(args.evidence)
-    reference = load_evidence(args.reference)
-    evaluation = evaluate_evidence(candidate, reference, policy)
+    evaluation = evaluate_evidence(load_evidence(args.evidence), policy)
     if args.output:
         _write_json(args.output, evaluation.to_obj())
     print(f"live evaluation: {evaluation.status}")
@@ -1572,7 +1692,6 @@ def _evaluate_command(args: argparse.Namespace) -> int:
 def _verify_release(args: argparse.Namespace) -> int:
     root = args.root
     policy = load_policy(args.policy or root / "benchmarks" / "policy.json")
-    reference = load_evidence(args.reference or root / "benchmarks" / "live-reference.json")
     inputs = current_inputs(root, policy)
     now = _parse_timestamp(args.now, "--now") if args.now else datetime.now(UTC)
     history = args.history_dir
@@ -1590,10 +1709,9 @@ def _verify_release(args: argparse.Namespace) -> int:
         env = obj.get("environment")
         if not isinstance(env, dict):
             continue
-        if (
-            env.get("opencode_version") != policy.vendor_limits.verified_version
-            or env.get("model") != reference.environment.model
-        ):
+        if env.get("opencode_version") != policy.vendor_limits.verified_version:
+            continue
+        if not isinstance(env.get("model"), str) or not str(env.get("model")).strip():
             continue
         stored_inputs = obj.get("inputs")
         if not isinstance(stored_inputs, dict) or {str(k): v for k, v in stored_inputs.items()} != inputs:
@@ -1616,27 +1734,12 @@ def _verify_release(args: argparse.Namespace) -> int:
     return 10
 
 
-def _candidate_command(args: argparse.Namespace) -> int:
-    if not args.reason.strip() or not args.evidence_text.strip():
-        _fail("a live reference candidate requires a non-empty reason and evidence")
-    evidence = load_evidence(args.evidence)
-    if evidence.status != "complete" or evidence.missing:
-        _fail("live reference candidate must come from complete evidence")
-    obj = evidence.to_obj()
-    obj["reference_reason"] = args.reason
-    obj["reference_evidence"] = args.evidence_text
-    _write_json(args.output or DEFAULT_LIVE_REFERENCE, obj)
-    print(f"wrote live reference candidate: {args.output or DEFAULT_LIVE_REFERENCE}")
-    return 0
-
-
 def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--policy", type=Path)
-    parser.add_argument("--reference", type=Path)
     parser.add_argument("--cases-dir", type=Path)
     parser.add_argument("--opencode")
-    parser.add_argument("--model", required=True)
+    parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument("--output-dir", type=Path, default=Path(".baseline/live"))
     parser.add_argument("--revision", default="unknown")
@@ -1658,7 +1761,6 @@ def _parser() -> argparse.ArgumentParser:
 
     evaluate = subparsers.add_parser("evaluate", help="compare live evidence with a reference")
     evaluate.add_argument("--policy", type=Path)
-    evaluate.add_argument("--reference", type=Path, required=True)
     evaluate.add_argument("--evidence", type=Path, required=True)
     evaluate.add_argument("--output", type=Path)
     evaluate.set_defaults(handler=_evaluate_command)
@@ -1666,17 +1768,9 @@ def _parser() -> argparse.ArgumentParser:
     verify = subparsers.add_parser("verify-release", help="require fresh passing live evidence")
     verify.add_argument("--root", type=Path, default=ROOT)
     verify.add_argument("--policy", type=Path)
-    verify.add_argument("--reference", type=Path)
     verify.add_argument("--history-dir", type=Path, required=True)
     verify.add_argument("--now")
     verify.set_defaults(handler=_verify_release)
-
-    candidate = subparsers.add_parser("candidate", help="create an explicit live reference candidate")
-    candidate.add_argument("--evidence", type=Path, required=True)
-    candidate.add_argument("--output", type=Path)
-    candidate.add_argument("--reason", required=True)
-    candidate.add_argument("--evidence-text", required=True)
-    candidate.set_defaults(handler=_candidate_command)
 
     run = subparsers.add_parser("run", help="produce evidence without evaluating or retrying")
     _add_run_arguments(run)
@@ -1702,6 +1796,7 @@ def _run_command(args: argparse.Namespace) -> int:
         case_ids=args.cases,
         cases_dir=args.cases_dir,
         timeout=args.timeout,
+        show_progress=True,
     )
     _write_json(args.output, evidence.to_obj())
     print(f"live evidence: {evidence.status} ({len(evidence.cases)} cases)")

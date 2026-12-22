@@ -195,27 +195,26 @@ removing blocking categories, or weakening live thresholds requires the protecte
 comparison revision's budget without that approval record.
 
 Live OpenCode measurements use ten repeatable cases in [`benchmarks/cases/`](benchmarks/cases/).
-Each repetition creates a fresh home, synthetic Git project, and private OpenCode server. It
-records startup token buckets, later session tokens, discovered skills, global guideline
-presence, tool calls, file diffs, and task outcomes. It compares three repetitions with the
-approved live reference and retries initially flagged cases once as a fresh batch. Missing
+`benchmarks/reference-revision.txt` pins the approved reference distribution to a full Git
+SHA. Each repetition creates fresh homes, synthetic Git projects, and private OpenCode servers
+for three variants under the same current model: **control** (no configuration), **reference**
+(the pinned revision), and **candidate** (the current tree). This separates model drift from
+configuration regressions. It records startup token buckets, later session tokens, discovered
+skills, global guideline presence, tool calls, file diffs, and task outcomes. It runs three
+repetitions per case and retries initially flagged cases once as a fresh batch. Missing
 credentials, telemetry, timeouts, or version mismatches are incomplete evidence, never zeroes
 or passes. Thresholds are five percent and 100 startup tokens, plus a drop from at least two
 passing repetitions to fewer than two.
 
 Live baseline setup:
 
-1. Set the repository variable `OPENCODE_MODEL` to the pinned model identifier.
-2. Add only the provider secret matching that model, such as `OPENAI_API_KEY` or
-   `DEEPSEEK_API_KEY`, and protect the `baseline-live` and `baseline-approval` GitHub
-   environments with required reviewers.
-3. To establish the first reference, run the
-   [Baseline Live](.github/workflows/baseline-live.yml) workflow manually with `bootstrap`
-   enabled. It captures evidence without evaluating it and uploads
-   `live-reference-candidate.json` as an artifact. Review the candidate and commit it as
-   `benchmarks/live-reference.json`.
-4. Subsequent manual, scheduled, and push runs compare against that reference, retry flagged
-   cases, and upload their decision artifacts.
+1. The default model is `deepseek/deepseek-flash`. Set the repository variable
+   `OPENCODE_MODEL` to override it.
+2. Locally, the runner reuses OpenCode's existing stored login (`opencode auth login`) or
+   provider environment variables; the key is only needed for local runs. The hosted live
+   workflows are disabled unless the repository variable `OPENCODE_MODEL` is explicitly set;
+   without it, GitHub runs only offline checks and local benchmark results remain local.
+3. Update `benchmarks/reference-revision.txt` when approving a new reference configuration.
 
 Run live OpenCode benchmarks locally with provider credentials configured:
 
@@ -224,21 +223,17 @@ Run live OpenCode benchmarks locally with provider credentials configured:
 ./benchmark.sh typescript-input
 ```
 
-`./benchmark.sh` runs the full suite against the approved live reference and requires a clean
-comparison. Passing a case ID runs that case once without evaluation and writes
-`.baseline/live/evidence.json` for inspection.
+`./benchmark.sh` runs the full three-way suite and requires a clean candidate comparison.
+Passing a case ID runs that case once without evaluation and writes `.baseline/live/evidence.json`
+for inspection.
 
-The live workflow runs weekly and on distribution changes to `main` when `OPENCODE_MODEL` is
-configured. The [Baseline Monitor](.github/workflows/baseline-monitor.yml) runs daily, keeps
-trends, opens or updates one issue per active regression, and closes recovered issues after
-eight days without a fresh live run. Release builds require current passing live evidence for
-the same distribution, installer, cases, scorer, policy, OpenCode version, and model within
-eight days. If evidence is missing or stale, the protected release gate runs the live suite for
-the tag and blocks publication until it passes.
-
-The initial live reference is intentionally not fabricated: external provider runs require
-approval and configured credentials, so `benchmarks/live-reference.json` must be created
-through that workflow before live gating and releases can pass. See
+The live workflow runs weekly and on distribution changes to `main`. The
+[Baseline Monitor](.github/workflows/baseline-monitor.yml) runs daily, keeps trends, opens or
+updates one issue per active regression, and closes recovered issues after eight days without
+a fresh live run. Release builds require current passing live evidence for the same
+distribution, installer, cases, scorer, policy, reference revision, and OpenCode version
+within eight days. If evidence is missing or stale, the protected release gate runs the live
+suite for the tag and blocks publication until it passes. See
 [`baseline-ci-plan.md`](baseline-ci-plan.md) for the design and deferred agent scope.
 
 ## Cut a release

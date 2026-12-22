@@ -268,7 +268,7 @@ def trends(
     history_dir: Path,
     *,
     reference_path: Path | None = None,
-    live_reference_path: Path | None = None,
+    reference_revision_path: Path | None = None,
 ) -> str:
     """Render a compact Markdown trend table with reference, last pass, and candidate."""
     records = _records(history_dir)
@@ -296,7 +296,7 @@ def trends(
     latest_decision = _latest(decisions, _always)
     passing_decision = _latest(decisions, lambda item: item.get("status") == "pass")
     decision_row = (
-        f"| live decision | {_cell(_reference_live_status(live_reference_path))} | "
+        f"| live decision | {_cell(_reference_revision_display(reference_revision_path))} | "
         f"{_cell((passing_decision or {}).get('status'))} | {_cell((latest_decision or {}).get('status'))} |"
     )
     lines.extend([decision_row, ""])
@@ -308,7 +308,7 @@ def trends(
             [
                 "## Latest live cases",
                 "",
-                "| Case | Status | Installed startup tokens | Installed passes |",
+                "| Case | Status | Candidate startup tokens | Candidate passes |",
                 "| --- | --- | ---: | ---: |",
             ]
         )
@@ -316,21 +316,21 @@ def trends(
             if not isinstance(row, dict):
                 continue
             variants = row.get("variants")
-            installed = variants.get("installed") if isinstance(variants, dict) else None
-            tokens = installed.get("startup_tokens") if isinstance(installed, dict) else None
-            passes = installed.get("passes") if isinstance(installed, dict) else None
+            candidate = variants.get("candidate") if isinstance(variants, dict) else None
+            tokens = candidate.get("startup_tokens") if isinstance(candidate, dict) else None
+            passes = candidate.get("passes") if isinstance(candidate, dict) else None
             lines.append(f"| {case_id} | {_cell(row.get('status'))} | {_cell(tokens)} | {_cell(passes)} |")
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _reference_live_status(path: Path | None) -> str | None:
+def _reference_revision_display(path: Path | None) -> str | None:
     if path is None or not path.is_file():
         return None
     try:
-        obj = _read_json(path)
-    except HistoryError:
+        revision = path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
         return None
-    return str(obj.get("status")) if isinstance(obj.get("status"), str) else None
+    return revision[:12] if re.fullmatch(r"[0-9a-f]{40}", revision) else None
 
 
 def missing_live(history_dir: Path, *, now: datetime, max_gap_days: int) -> JsonObject:
@@ -479,7 +479,7 @@ def _parser() -> argparse.ArgumentParser:
     trends_parser = subparsers.add_parser("trends", help="render baseline trends")
     trends_parser.add_argument("--history-dir", type=Path, required=True)
     trends_parser.add_argument("--reference", type=Path)
-    trends_parser.add_argument("--live-reference", type=Path)
+    trends_parser.add_argument("--reference-revision", type=Path)
     trends_parser.add_argument("--output", type=Path)
 
     missing_parser = subparsers.add_parser("missing", help="report stale or absent live records")
@@ -531,7 +531,7 @@ def main(argv: list[str] | None = None) -> int:
             rendered = trends(
                 args.history_dir,
                 reference_path=args.reference,
-                live_reference_path=args.live_reference,
+                reference_revision_path=args.reference_revision,
             )
             if args.output:
                 args.output.parent.mkdir(parents=True, exist_ok=True)

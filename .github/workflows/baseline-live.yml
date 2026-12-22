@@ -4,12 +4,6 @@ on:
   schedule:
     - cron: "0 4 * * 1"
   workflow_dispatch:
-    inputs:
-      bootstrap:
-        description: Capture the initial live reference when none is committed
-        required: false
-        default: false
-        type: boolean
   push:
     branches: [main]
     paths:
@@ -21,7 +15,7 @@ on:
       - "scripts/benchmark_sessions.py"
       - "benchmarks/cases/**"
       - "benchmarks/policy.json"
-      - "benchmarks/live-reference.json"
+      - "benchmarks/reference-revision.txt"
 
 permissions:
   contents: read
@@ -38,8 +32,6 @@ jobs:
       actions: read
       issues: none
     timeout-minutes: 120
-    outputs:
-      mode: ${{ steps.mode.outputs.mode }}
     env:
       OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL }}
       OPENAI_API_KEY: ${{ startsWith(vars.OPENCODE_MODEL, 'openai/') && secrets.OPENAI_API_KEY || '' }}
@@ -58,25 +50,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Check approved live reference
-        id: mode
-        shell: bash
-        env:
-          BOOTSTRAP: ${{ inputs.bootstrap }}
-        run: |
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${BOOTSTRAP}" = "true" ]; then
-            if [ -f benchmarks/live-reference.json ]; then
-              echo "Refusing to bootstrap: benchmarks/live-reference.json already exists." >&2
-              exit 1
-            fi
-            echo "mode=bootstrap" >> "${GITHUB_OUTPUT}"
-          elif [ -f benchmarks/live-reference.json ]; then
-            echo "mode=suite" >> "${GITHUB_OUTPUT}"
-          else
-            echo "No approved live reference exists. Dispatch this workflow with bootstrap=true to capture one." >&2
-            exit 1
-          fi
-
       - name: Install pinned OpenCode
         shell: bash
         run: |
@@ -91,7 +64,6 @@ jobs:
 
       - name: Run live OpenCode suite
         id: suite
-        if: steps.mode.outputs.mode == 'suite'
         continue-on-error: true
         shell: bash
         run: |
@@ -99,7 +71,6 @@ jobs:
           python -m scripts.benchmark_sessions suite \
             --root . \
             --policy benchmarks/policy.json \
-            --reference benchmarks/live-reference.json \
             --output-dir .baseline/live \
             --opencode "$(command -v opencode)" \
             --model "${OPENCODE_MODEL}" \
@@ -110,55 +81,18 @@ jobs:
             --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             --trigger "${GITHUB_EVENT_NAME}"
 
-      - name: Capture initial live reference
-        id: bootstrap
-        if: steps.mode.outputs.mode == 'bootstrap'
-        continue-on-error: true
-        shell: bash
-        run: |
-          test -n "${OPENCODE_MODEL}"
-          python -m scripts.benchmark_sessions run \
-            --root . \
-            --policy benchmarks/policy.json \
-            --output .baseline/live/bootstrap-evidence.json \
-            --opencode "$(command -v opencode)" \
-            --model "${OPENCODE_MODEL}" \
-            --revision "${GITHUB_SHA}" \
-            --run-id "${GITHUB_RUN_ID}" \
-            --run-attempt "${GITHUB_RUN_ATTEMPT}" \
-            --workflow "${GITHUB_WORKFLOW}" \
-            --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
-            --trigger "${GITHUB_EVENT_NAME}"
-          python -m scripts.benchmark_sessions candidate \
-            --evidence .baseline/live/bootstrap-evidence.json \
-            --output .baseline/live/live-reference-candidate.json \
-            --reason "Bootstrap live OpenCode reference" \
-            --evidence-text "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-
       - name: Publish live summary
-        if: always() && steps.mode.outcome == 'success'
+        if: always()
         shell: bash
-        env:
-          MODE: ${{ steps.mode.outputs.mode }}
         run: |
-          if [ "${MODE}" = "bootstrap" ]; then
-            {
-              echo "# OpenCode live baseline bootstrap"
-              echo
-              if [ -f .baseline/live/live-reference-candidate.json ]; then
-                echo "Review the downloaded artifact and commit \`live-reference-candidate.json\` as"
-                echo "\`benchmarks/live-reference.json\`."
-              else
-                echo "The initial live reference candidate was not produced."
-              fi
-            } >> "${GITHUB_STEP_SUMMARY}"
-          elif [ -f .baseline/live/decision.json ]; then
+          if [ -f .baseline/live/decision.json ]; then
             python - <<'PY' >> "${GITHUB_STEP_SUMMARY}"
           import json
           from pathlib import Path
           decision = json.loads(Path(".baseline/live/decision.json").read_text(encoding="utf-8"))
           print("# OpenCode live baseline")
           print()
+          print(f"- Model: `{decision.get('environment', {}).get('model')}`")
           print(f"- Status: **{decision.get('status')}**")
           print(f"- Confirmed cases: {', '.join(decision.get('confirmed_cases', [])) or 'none'}")
           print(f"- Cleared cases: {', '.join(decision.get('cleared_cases', [])) or 'none'}")
@@ -169,20 +103,20 @@ jobs:
           fi
 
       - name: Upload live artifacts
-        if: always() && steps.mode.outcome == 'success'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: baseline-live-artifacts
           path: .baseline/live/
           if-no-files-found: error
 
-      - name: Block on live failure
-        if: steps.suite.outcome == 'failure' || steps.bootstrap.outcome == 'failure'
+      - name: Block on live regression
+        if: steps.suite.outcome != 'success'
         run: exit 1
 
   publish:
     needs: measure
-    if: ${{ always() && needs.measure.result != 'skipped' && needs.measure.outputs.mode == 'suite' }}
+    if: ${{ always() && needs.measure.result != 'skipped' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

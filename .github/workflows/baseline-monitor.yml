@@ -38,7 +38,7 @@ jobs:
           python -m scripts.benchmark_history trends \
             --history-dir history \
             --reference benchmarks/reference.json \
-            --live-reference benchmarks/live-reference.json \
+            --reference-revision benchmarks/reference-revision.txt \
             --output .baseline/trends.md
           python -m scripts.benchmark_history issues \
             --history-dir history \

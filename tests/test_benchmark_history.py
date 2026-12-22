@@ -152,7 +152,7 @@ class HistoryTests(unittest.TestCase):
             "cases": {
                 "probe": {
                     "status": "flagged",
-                    "variants": {"installed": {"startup_tokens": 150, "passes": 1}},
+                    "variants": {"candidate": {"startup_tokens": 150, "passes": 1}},
                 }
             },
         }
@@ -167,17 +167,18 @@ class HistoryTests(unittest.TestCase):
                 }
             },
         )
-        live_reference = self.root / "live-reference.json"
-        _write(live_reference, {"status": "complete"})
+        live_reference = self.root / "reference-revision.txt"
+        live_reference.write_text("1234567890abcdef1234567890abcdef12345678\n", encoding="utf-8")
         rendered = benchmark_history.trends(
             self.history,
             reference_path=reference,
-            live_reference_path=live_reference,
+            reference_revision_path=live_reference,
         )
         self.assertIn("| global_rules bytes | 100 | 120 | 120 |", rendered)
         self.assertIn("| skill_metadata bytes | 20 | 30 | 30 |", rendered)
-        self.assertIn("| live decision | complete | pass | fail |", rendered)
+        self.assertIn("| live decision | 1234567890ab | pass | fail |", rendered)
         self.assertIn("| probe | flagged | 150 | 1 |", rendered)
+        self.assertIn("1234567890ab", rendered)
         empty = benchmark_history.trends(self.root / "missing")
         self.assertIn("n/a", empty)
         broken_reference = self.root / "broken.json"
