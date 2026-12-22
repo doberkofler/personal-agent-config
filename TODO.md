@@ -1,7 +1,7 @@
 # Personal Agent Configuration — TODO
 
-**Next:** Keep [OpenCode profiles](benchmarks/opencode-profiles.md) opt-in for known, stable tasks.
-The ordinary full distribution still needs its own fresh release evidence before publication.
+**Next:** Validate the full global distribution with the [OpenCode baseline](baseline-ci-plan.md)
+when live inference is authorized. Publication requires fresh passing release evidence.
 Keep `docs/general-guidelines.md` fully loaded in every session across OpenCode, Claude Code, Codex, and Pi.
 Preserve each agent's built-in prompt.
 
@@ -62,34 +62,23 @@ reuse the same checks for each agent.
   Keep mandatory compiler settings, package templates and SQL layout in the initial instructions.
   Verify installed links for all four agents and read the examples through OpenCode's tools.
 
-## 4. Load technical standards where needed
+## 4. Verify global rule delivery
 
-Maintain one source per standard. Load mandatory rules before the first edit.
-Use skills for optional expertise.
+Keep all six rule documents in the global instructions so a change of task preserves coverage.
+Load optional examples and expertise on demand.
 
 - [x] [Compare OpenCode skills with initial instructions](benchmarks/opencode-skills-evaluation.md)
   in isolated projects. Both local models missed mandatory guidance before some edits.
-- [x] [Verify full rule text on scripted OpenCode edit requests](benchmarks/opencode-profiles.md),
-  including earlier tool results. Reject missing, late, duplicated or substituted standards.
-- [x] Offer explicit OpenCode session scopes that preserve the full default outside a selected session.
-  Verify new files, direct patches, shell edits and rollback with the installed CLI.
-- [x] [Calibrate the selected scopes with DeepSeek Flash](benchmarks/opencode-profiles.md#deepseek-flash-results)
-  separately from ordinary global release evidence.
-  Keep unknown edit ordering incomplete and check for task changes outside the selected scopes.
+- [x] [Verify full rule text on scripted OpenCode edit requests](tests/opencode_delivery.py)
+  for new files, direct patches and shell edits. Reject missing, late, duplicated or substituted standards.
 - [ ] Check how the [left-join scorer](benchmarks/cases/sql-left-join/case.json) handles equivalent SQL joins.
   Preserve the measured result and require evidence of correct unmatched-row behavior before revising the scorer.
 - [ ] Verify discovery, overrides, and size limits for each supported agent version.
-- [ ] Configure project-wide standards through OpenCode `instructions`, Claude Code `@` imports,
-  and project `AGENTS.md` files for Codex and Pi.
-- [ ] Use Claude Code `paths:` rules and nested instructions where supported.
-  Test new files and shell edits. Check actual framework usage before applying React or MUI rules.
-- [x] Allow TypeScript, React, and MUI guidance to load together in OpenCode.
-  Keep Oracle coding standards separate from the `oracle-local` database workflow.
-- [x] Repeat the 13 OpenCode tasks against the pinned reference. Compare token use, rule loading,
-  adherence and task outcomes. Keep full coverage as the default for changing or uncertain work.
+- [x] Keep Oracle coding standards separate from the `oracle-local` database workflow.
+- [ ] Run the 13 OpenCode tasks against the pinned reference with all six global documents.
+  Compare token use, rule loading, adherence and task outcomes.
 
-**Done when:** All four agents load the full global guidelines under default limits without truncation.
-Unrelated sessions omit specialized rule bodies. Relevant tasks receive mandatory guidance before editing.
+**Done when:** All four agents receive the complete global rules once before editing, without truncation.
 
 ## 5. Make commands portable and predictable
 

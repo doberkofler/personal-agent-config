@@ -868,6 +868,28 @@ class EvaluationTests(unittest.TestCase):
         codes = {item["code"] for item in flagged.violations}
         self.assertEqual({"startup_tokens_regressed", "task_pass_regressed"}, codes)
 
+    def test_full_suite_uses_medians_and_majorities_but_requires_guidance_every_time(self) -> None:
+        policy = _policy(3)
+        for baseline, limit in ((1000, 1100), (4000, 4200)):
+            with self.subTest(baseline=baseline):
+                batch = replace(_evidence(startup=baseline), repetitions=3)
+                variants = batch.cases["probe"]
+                variants["control"] *= 3
+                variants["reference"] *= 3
+                passed = _rep(startup=limit)
+                failed = _rep(startup=limit + 1, passed=False)
+                variants["candidate"] = (passed, passed, failed)
+                self.assertEqual("pass", benchmark_sessions.evaluate_evidence(batch, policy).status)
+                variants["candidate"] = (passed, failed, failed)
+                flagged = benchmark_sessions.evaluate_evidence(batch, policy)
+                self.assertEqual("flagged", flagged.status)
+                self.assertEqual(
+                    {"startup_tokens_regressed", "task_pass_regressed"}, {item["code"] for item in flagged.violations}
+                )
+                variants["candidate"] = (passed, passed, replace(passed, rules_observed=False))
+                result = benchmark_sessions.evaluate_evidence(batch, policy)
+                self.assertEqual("fail", benchmark_sessions.confirm(result, batch, None, None).status)
+
     def test_evaluation_guidance_version_and_incomplete_handling(self) -> None:
         missing_guidance = benchmark_sessions.evaluate_evidence(
             _evidence(rules_observed=False, missing_rules=("general-guidelines.md",)),
@@ -1126,6 +1148,9 @@ class EvaluationTests(unittest.TestCase):
         legacy = copy.deepcopy(decision)
         del _mapping(legacy["environment"])["measurement_method"]
         _write_json(other_history / "legacy.json", legacy)
+        other_method = replace(environment, measurement_method="experimental")
+        _write_json(other_history / "method.json", decision | {"environment": other_method.to_obj()})
+        _write_json(other_history / "extra.json", decision | {"inputs": inputs | {"experiment": "digest"}})
         wrong_model = Decision(
             status="pass",
             completed_at="2026-12-20T10:00:00+00:00",
@@ -1403,6 +1428,24 @@ class LiveCommandTests(unittest.TestCase):
         with redirect_stdout(empty):
             self.assertEqual(0, benchmark_sessions.main(["usage", "--path", str(self.root / "absent")]))
         self.assertIn("no live OpenCode evidence found", empty.getvalue())
+
+    def test_retired_experiment_counts_toward_usage_only(self) -> None:
+        evidence = _evidence(model=benchmark_sessions.DEFAULT_MODEL)
+        archived = replace(
+            evidence,
+            environment=replace(evidence.environment, measurement_method="opencode-raw-slots-profile-requests-v1"),
+            inputs=evidence.inputs | {"profiles": "digest"},
+        )
+        path = self.root / ".baseline/profiles/run/evidence.json"
+        _write_json(path, archived.to_obj())
+        with contextlib.chdir(self.root), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(0, benchmark_sessions.main(["usage", "--json"]))
+        total = json.loads(output.getvalue())["total"]
+        self.assertEqual(360, total["tokens"])
+        self.assertGreater(total["cost_off_peak_usd"], 0)
+        result = benchmark_sessions.evaluate_evidence(benchmark_sessions.load_evidence(path), _policy())
+        self.assertEqual("incomplete", result.status)
+        self.assertIn("incompatible measurement method", result.missing)
 
     def test_quick_suite_and_reuse_matching_decision(self) -> None:
         output_dir = self.root / "quick"

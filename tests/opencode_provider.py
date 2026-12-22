@@ -10,12 +10,10 @@ import json
 import secrets
 import subprocess
 import threading
-from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import TYPE_CHECKING, override
 
 from scripts.benchmark_sessions import LiveError, _command_env
-from scripts.opencode_profile import profile_directory
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -25,7 +23,7 @@ type Call = tuple[str, dict[str, str]]
 type Respond = Callable[[object], list[Call]]
 
 
-def _chunks(calls: list[Call], *, model: str = "scripted") -> bytes:
+def _chunks(calls: list[Call]) -> bytes:
     deltas: list[dict[str, object]] = [{"role": "assistant", "content": "" if calls else "Done."}]
     for index, (name, arguments) in enumerate(calls):
         call = {
@@ -37,23 +35,14 @@ def _chunks(calls: list[Call], *, model: str = "scripted") -> bytes:
         deltas.append({"tool_calls": [call]})
     lines: list[str] = []
     for delta in [*deltas, {}]:
-        chunk: dict[str, object] = {
+        chunk = {
             "id": "chatcmpl-scripted",
             "object": "chat.completion.chunk",
-            "model": model,
+            "model": "scripted",
             "choices": [
                 {"index": 0, "delta": delta, "finish_reason": None if delta else "tool_calls" if calls else "stop"}
             ],
         }
-        if not delta:
-            chunk["usage"] = {
-                "completion_tokens": 20,
-                "completion_tokens_details": {"reasoning_tokens": 4},
-                "prompt_tokens": 11000,
-                "prompt_cache_hit_tokens": 4000,
-                "prompt_cache_miss_tokens": 7000,
-                "total_tokens": 11020,
-            }
         lines.append(f"data: {json.dumps(chunk)}\n\n")
     return ("".join(lines) + "data: [DONE]\n\n").encode()
 
@@ -82,15 +71,13 @@ def _handler(respond: Respond, errors: list[Exception], token: str) -> type[Base
     return Handler
 
 
-def run_script(
-    home: Path, project: Path, respond: Respond, *, patch: bool = False, scopes: tuple[str, ...] | None = None
-) -> None:
+def run_script(home: Path, project: Path, respond: Respond, *, patch: bool = False) -> None:
     """Run a bounded private session in a disposable home without auto-approval."""
     # This local alias makes OpenCode expose the patch tool instead of edit/write.
     model = "gpt-5.3-codex" if patch else "scripted"
     errors: list[Exception] = []
     token = secrets.token_hex(12)
-    with HTTPServer(("127.0.0.1", 0), _handler(respond, errors, token)) as server, ExitStack() as stack:
+    with HTTPServer(("127.0.0.1", 0), _handler(respond, errors, token)) as server:
         config = {
             "update": "disable",
             "model": f"probe/{model}",
@@ -108,8 +95,7 @@ def run_script(
                 {"action": "provider.use", "resource": "probe", "effect": "allow"},
             ],
         }
-        installed = home / ".config/opencode"
-        (installed / "opencode.json").write_text(json.dumps(config), encoding="utf-8")
+        (home / ".config/opencode/opencode.json").write_text(json.dumps(config), encoding="utf-8")
         temp = home / "tmp"
         temp.mkdir(exist_ok=True)
         env = _command_env(
@@ -124,9 +110,6 @@ def run_script(
                 "HTTPS_PROXY": "http://127.0.0.1:1",
             },
         )
-        if scopes is not None:
-            profile = stack.enter_context(profile_directory(installed, scopes))
-            env["OPENCODE_CONFIG_DIR"] = str(profile)
         thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
         thread.start()
         try:

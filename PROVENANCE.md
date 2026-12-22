@@ -388,25 +388,6 @@ administrator rights. Sync and uninstall leave the former `~/.pi/agent/skills/`,
 `~/.config/opencode/docs/`, and `~/.claude/rules/` directories untouched.
 Their names and contents alone cannot prove ownership.
 
-### Optional OpenCode session profiles
-
-The [standalone launcher](scripts/opencode_profile.py) is a local, opt-in alternative for a single fresh session.
-It checks the installed managed block against `docs/*.md` and checks installed examples against their sources.
-It renders the selected documents in installation order, keeps user text outside the block and adds a stop
-instruction when standards are omitted. Scope selection and this instruction are local policy.
-The temporary file is separate from the installed block. Other entries are symlinks to the original configuration.
-The launcher creates no manifest entries and writes no project configuration.
-
-OpenCode 2.6.7 [uses `OPENCODE_CONFIG_DIR` for its server configuration][profile-directory]
-and [skips local instruction files larger than 512 KiB][instruction-limit].
-The launcher checks the complete temporary file against that limit.
-OpenCode still combines [project and configured instructions][instructions] with the selected global file.
-See the [scripted comparison](benchmarks/opencode-profiles.md) for what was verified.
-
-[profile-directory]: https://github.com/anomalyco/opencode/blob/v2.6.7/packages/cli/src/server-process.ts
-[instruction-limit]: https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/session/instructions.ts#L22-L74
-[instructions]: https://opencode.ai/docs/instructions/
-
 ### Release artifacts and trust model
 
 The recommended installation no longer executes from mutable `main`.

@@ -115,10 +115,13 @@ class HistoryTests(unittest.TestCase):
             self._record(payload, label="nested")
         with self.assertRaises(benchmark_history.HistoryError):  # noqa: PT027 - unittest assertion used by this repository.
             self._record(_offline(), kind="bad", label="badkind")
-        with self.assertRaises(benchmark_history.HistoryError):  # noqa: PT027 - unittest assertion used by this repository.
-            self._record({"kind": "live-decision", "agent": "claude"}, kind="live", label="wrongagent")
-        with self.assertRaises(benchmark_history.HistoryError):  # noqa: PT027 - unittest assertion used by this repository.
-            self._record({"kind": "other", "agent": "opencode"}, kind="live", label="wrongkind")
+        for label, change in (
+            ("wrongagent", {"agent": "claude"}),
+            ("wrongkind", {"kind": "other"}),
+            ("experiment", {"inputs": {"profiles": "digest"}}),
+        ):
+            with self.subTest(label=label), self.assertRaises(benchmark_history.HistoryError):  # noqa: PT027 - unittest.
+                self._record(_decision("pass") | change, kind="live", label=label)
         invalid = self.root / "invalid.json"
         invalid.write_text("not json", encoding="utf-8")
         with self.assertRaises(benchmark_history.HistoryError):  # noqa: PT027 - unittest assertion used by this repository.

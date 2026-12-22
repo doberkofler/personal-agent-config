@@ -17,13 +17,11 @@ usage() {
 Usage:
   ./benchmark.sh [case-id]   Run one case (3 sessions), or a quick 1-repetition suite by default.
   ./benchmark.sh --full      Run the full 3-repetition release-qualifying suite.
-  ./benchmark.sh --profiles  Run one experimental 3-repetition comparison without retries or release evidence.
   ./benchmark.sh --usage     Report tokens and estimated cost from persisted evidence.
   ./benchmark.sh --help      Show this help.
 
-Ordinary comparisons resume matching sessions and archive completed runs under .baseline/local-history.
-Each --profiles invocation starts a fresh batch under .baseline/profiles.
-Priced models: deepseek/deepseek-flash and local ollama/*.
+Matching incomplete runs resume complete sessions. Completed runs are archived under
+.baseline/local-history. Priced models: deepseek/deepseek-flash and local ollama/*.
 
 Environment:
   OPENCODE_MODEL                       Default: deepseek/deepseek-flash
@@ -48,18 +46,6 @@ case "${1:-}" in
         ;;
     --usage)
         exec "$python" -m scripts.benchmark_sessions usage
-        ;;
-    --profiles)
-        if [ "$#" -ne 1 ]; then
-            usage >&2
-            exit 2
-        fi
-        exec "$python" -m scripts.benchmark_sessions profiles \
-            --opencode "$opencode" \
-            --model "$model" \
-            --revision "$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
-            --budget-usd "${OPENCODE_BENCHMARK_BUDGET_USD:-1.00}" \
-            --daily-budget-usd "$daily_budget"
         ;;
     --full)
         if [ "$#" -ne 1 ]; then

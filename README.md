@@ -27,6 +27,7 @@ Distributes the rules in [`docs/`](docs/), plus [`commands/`](commands/) and
 | Pi | `~/.pi/agent/AGENTS.md` | `~/.pi/agent/prompts/` | reads `~/.agents/skills/` |
 
 The installer concatenates the six top-level rules into each agent's global file.
+Start OpenCode with `opencode` to use all six from the beginning of each session.
 Optional examples live in `rule-examples/` alongside that file and can be read on demand.
 Skills are written to only **two** directories — `~/.agents/skills/` (read by OpenCode V2,
 Codex, and Pi) and `~/.claude/skills/` (read by Claude Code) — because each
@@ -118,42 +119,6 @@ To update, install a newer release tag, or
 `git -C ~/.ai-rules/src fetch --tags && git -C ~/.ai-rules/src checkout "$VERSION"`.
 
 Optional alias: `alias ai-rules='python3 ~/.ai-rules/src/sync_ai_rules.py'`.
-
-### Select technical standards for an OpenCode session
-
-Ordinary `opencode` launches keep all six rules. For a task with a known scope, start a fresh session
-from this checkout with Python 3.12 and a synchronized OpenCode installation:
-
-```bash
-python -m scripts.opencode_profile ../my-project mui lint --preview
-python -m scripts.opencode_profile ../my-project mui lint
-```
-
-`--preview` checks the temporary global file and reports its size without starting OpenCode.
-Launching the TUI uses your usual providers, credentials and session storage. Normal inference charges apply.
-Select **all** relevant scopes up front. Every profile includes the complete general guidelines once.
-
-| Scope | Additional initial guidance |
-| --- | --- |
-| `general` | None. Use alone for tasks outside the technical standards. |
-| `typescript` | TypeScript |
-| `react` | TypeScript and React |
-| `mui` | TypeScript, React and Material UI |
-| `lint` | TypeScript, Oxlint and Oxfmt |
-| `sql` | SQL and PL/SQL. The `oracle-local` operational skill stays separate. |
-
-Combine scopes, e.g. `typescript sql`. Overlapping documents load once.
-The selection applies throughout the session. It cannot detect a change of task or enforce a stop before an
-out-of-scope edit. If scope is uncertain or expands, start a new ordinary `opencode` session.
-Use fresh sessions only. Existing project and configured instructions still apply and may duplicate standards.
-
-The [launcher](scripts/opencode_profile.py) uses `--standalone` and a temporary sibling of `~/.config/opencode/`.
-It preserves personal text around the managed block and links other configuration entries to their originals.
-This requires symlink support. Settings and resources remain shared; avoid editing configuration in this session.
-The launcher removes the temporary directory on normal exit. It makes no project or installer changes.
-In the [DeepSeek Flash comparison](benchmarks/opencode-profiles.md#deepseek-flash-results), selective profiles passed
-38/39 tasks and used 48.4% fewer total tokens than the pinned reference.
-This comparison includes earlier rule changes. Use profiles when the task's scope is known and stable.
 
 ### Trust and update model
 
@@ -281,7 +246,7 @@ Live baseline setup:
    without it, GitHub runs only offline checks and local benchmark results remain local.
 3. Update `benchmarks/reference-revision.txt` when approving a new reference configuration.
 
-Run live OpenCode benchmarks locally with provider credentials configured:
+Live runs send synthetic tasks, instructions and tool messages to the configured provider and can incur charges.
 
 ```bash
 ./benchmark.sh --usage        # free token and estimated-cost report
@@ -297,29 +262,6 @@ of that case (three sessions) without evaluation and writes `.baseline/live/evid
 Only a fresh passing `--full` decision with mode `full` and the policy repetition count can
 qualify for release verification; quick results are never promoted.
 
-### Measure selective profiles
-
-`./benchmark.sh --profiles` starts a **fresh, paid** DeepSeek Flash comparison by default.
-It sends synthetic tasks, applicable rules, tool definitions and session messages to DeepSeek.
-The [profile runner](scripts/benchmark_profiles.py) uses a private loopback endpoint to inspect each
-request in memory and forward it to the selected provider.
-The child process receives a temporary token. The provider login stays in the runner.
-Use `OPENCODE_MODEL=ollama/<local-model>` with a locally served model for local inference.
-
-Each invocation runs the 13 tasks three times per variant, with the full run and daily budgets.
-The control has no installed rules. The reference uses the pinned global distribution.
-Only the candidate uses the [explicit launch profiles](benchmarks/opencode-profiles.md).
-The runner checks each selection against the fixture's independent expectations before starting.
-It compares snapshots between requests to attribute edits, including shell changes.
-An unobserved request or ambiguous edit order makes the measurement incomplete.
-Multiple changes within one turn are visible only through their net effect.
-
-The runner checkpoints sanitized metrics after each session in `.baseline/profiles/<run>/evidence.json`.
-It writes `evaluation.json` alongside them. It never schedules a retry or writes a release decision.
-Flags are unconfirmed. Compare a complete run offline with:
-
-`python -m scripts.compare_profiles .baseline/profiles/<run>/evidence.json`
-
 ### Usage, budgets and release evidence
 
 Progress shows per-session and cumulative tokens plus a conservative peak-price estimate.
@@ -332,8 +274,8 @@ output, so estimates can differ from actual provider billing.
 A suite reuses a fresh passing matching decision when inputs, model, and OpenCode version are
 unchanged. Matching incomplete runs checkpoint after every session and resume only complete
 sessions when inputs, model, and OpenCode version still match; remove `.baseline/quick` or
-`.baseline/live` to force new sessions. Completed ordinary runs are archived as sanitized records
-under `.baseline/local-history`; usage reporting scans that archive, profile runs and current evidence
+`.baseline/live` to force new sessions. Completed local runs are archived as sanitized records
+under `.baseline/local-history`; usage reporting includes current, archived and past experimental evidence
 without double-counting identical copies. Before launching each session, the runner checks
 `OPENCODE_BENCHMARK_BUDGET_USD` (defaults: quick and single case 0.25, full 1.00) and
 `OPENCODE_BENCHMARK_DAILY_BUDGET_USD` (default 2.00), using conservative peak cost and a UTC
