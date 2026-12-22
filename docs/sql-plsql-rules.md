@@ -4,7 +4,7 @@
 
 | File Type                              | Extension |
 | -------------------------------------- | --------- |
-| Package spec (and optionally body)     | `.pkg`    |
+| Package spec                           | `.pkg`    |
 | Package body                           | `.pkb`    |
 | Procedure                              | `.prc`    |
 | Function                               | `.fnc`    |
@@ -19,7 +19,7 @@
 **Rules:**
 
 - Maintain code in text files — not via TOAD/SQL Developer direct edit. Enables version control.
-- Package spec and body in **separate files** — minimises invalidation when body changes.
+- Keep package specs and bodies in **separate files** so body changes can be deployed independently.
 
 ## Identifier Naming Conventions
 
@@ -57,22 +57,26 @@ Use the **minimum** that is still unambiguous. Do not burden names with redundan
 
 ### Private Subprogram Suffix
 
-All functions and procedures declared **only in the package body** (i.e. not exposed in the spec) must have a trailing underscore (`_`) appended to the name:
+Append `_` to functions and procedures declared **only in the package body**:
 
 ```sql
 -- Public (declared in spec and body)
-FUNCTION get_account_balance(p_account_id accounts.account_id%TYPE) RETURN NUMBER;
+FUNCTION get_account_balance
+	( p_account_id accounts.account_id%TYPE )
+	RETURN NUMBER;
 
 -- Private (body only)
-FUNCTION get_account_balance_(p_account_id accounts.account_id%TYPE) RETURN NUMBER;
-PROCEDURE validate_credit_(p_account_id accounts.account_id%TYPE);
+FUNCTION get_account_balance_
+	( p_account_id accounts.account_id%TYPE )
+	RETURN NUMBER;
+PROCEDURE validate_credit_
+	( p_account_id accounts.account_id%TYPE );
 ```
 
 **Rules:**
 
-- The trailing `_` is the sole distinguishing marker — do not add any other prefix or suffix to signal privacy.
-- Forward declarations (local module stubs at the top of the body) must also carry the `_` suffix, since they exist only to resolve forward references among private subprograms.
-- Never apply the `_` suffix to public subprograms, package-level variables, constants, types, or exceptions — only to private functions and procedures.
+- Use `_` as the sole privacy marker, including in forward declarations.
+- Reserve it for private subprograms.
 
 ### Naming Rules
 
@@ -164,7 +168,7 @@ CREATE OR REPLACE TYPE timestamp_tt AS TABLE OF TIMESTAMP;
 
 ## Package Structure
 
-A package consists of two files: the spec (`.pkg`) and the body (`.pkb`). Structure both files in the fixed section order below. Never reorder sections.
+Keep the section order, headers and separators shown below, including headers for empty sections.
 
 ### Package Spec
 
@@ -211,7 +215,9 @@ PACKAGE my_package IS
 *	@param p_parameter  description
 *	@return             description
 */
-FUNCTION my_public(p_parameter IN VARCHAR2) RETURN VARCHAR2;
+FUNCTION my_public
+	( p_parameter IN VARCHAR2 )
+	RETURN VARCHAR2;
 
 END my_package;
 /
@@ -220,8 +226,9 @@ END my_package;
 **Rules:**
 
 - Every package spec must open with OVERVIEW, EXAMPLE, and RESOURCES comment blocks.
-- Public subprograms must be documented with JSDoc-style block comments (`/** ... */`) immediately above the signature — one `@param` line per parameter, one `@return` line.
-- Sections appear in the order shown; omit a section's content if empty but keep the header.
+- Place a JSDoc-style `/** ... */` comment immediately above each public signature in the spec.
+- Use one `@param` per parameter. Describe output values for `OUT` and `IN OUT` parameters there.
+- Include one `@return` for functions only.
 
 ### Package Body
 
@@ -251,7 +258,9 @@ PACKAGE BODY my_package IS
 
 -- Forward declarations: only needed when a private subprogram
 -- is called before its full definition appears in this file.
-FUNCTION my_private_(p_parameter IN VARCHAR2) RETURN VARCHAR2;
+FUNCTION my_private_
+	( p_parameter IN VARCHAR2 )
+	RETURN VARCHAR2;
 
 ----------------------------------------------------------
 --	GLOBAL MODULES
@@ -261,14 +270,18 @@ FUNCTION my_private_(p_parameter IN VARCHAR2) RETURN VARCHAR2;
 *	Implementation of public subprograms first,
 *	then full definitions of private subprograms.
 */
-FUNCTION my_public(p_parameter IN VARCHAR2) RETURN VARCHAR2
+FUNCTION my_public
+	( p_parameter IN VARCHAR2 )
+	RETURN VARCHAR2
 IS
 BEGIN
 	RETURN my_private_(p_parameter => p_parameter);
 END my_public;
 
 
-FUNCTION my_private_(p_parameter IN VARCHAR2) RETURN VARCHAR2
+FUNCTION my_private_
+	( p_parameter IN VARCHAR2 )
+	RETURN VARCHAR2
 IS
 BEGIN
 	RETURN p_parameter;
@@ -280,12 +293,10 @@ END my_package;
 
 **Rules:**
 
-- Section order is fixed: private exceptions → private types → private constants → private variables → local modules → global modules.
-- LOCAL MODULES contains only forward declarations (stubs). Full implementations go in GLOBAL MODULES.
-- Add a forward declaration only when required to resolve a forward reference — do not declare all private subprograms upfront as a matter of habit.
-- Within GLOBAL MODULES, place public subprogram implementations first, private implementations after. This makes the public interface immediately visible when reading the body.
-- Use `/*  */` block comments (not JSDoc) for implementation notes inside the body; JSDoc belongs only on the spec signatures.
-- The `END <subprogram_name>;` label is mandatory on every subprogram — match the name exactly, including the trailing `_` for private subprograms.
+- Use LOCAL MODULES only for forward declarations of private subprograms called before their definition.
+- In GLOBAL MODULES, implement public subprograms first, then private ones.
+- Use `/* ... */` for package body implementation notes. Reserve `/** ... */` for public signatures in the spec.
+- End every subprogram with `END <subprogram_name>;`, including the trailing `_` for private subprograms.
 
 ### Standalone Procedure/Function Structure
 
@@ -293,29 +304,24 @@ For standalone `.prc` / `.fnc` files the same section discipline applies, collap
 
 ```sql
 CREATE OR REPLACE
-PROCEDURE my_procedure
-    ( p_account_id  accounts.account_id%TYPE
-    , p_result_out  VARCHAR2 )
+PROCEDURE format_account
+	( p_account_id  accounts.account_id%TYPE
+	, p_result_out  OUT VARCHAR2 )
 IS
-	-- constants
-	k_max_retries CONSTANT pls_integer := 3;
+	k_missing_id CONSTANT pls_integer := -20042;
 
-	-- types
-
-	-- variables
-	l_attempt pls_integer := 0;
-
-	-- cursors
-
-	-- local (private) subprograms
-	PROCEDURE validate_(p_id IN accounts.account_id%TYPE) IS
+	PROCEDURE validate_
+		( p_id IN accounts.account_id%TYPE )
+	IS
 	BEGIN
-		...
+		IF p_id IS NULL THEN
+			raise_application_error(k_missing_id, 'Account ID is required');
+		END IF;
 	END validate_;
-
 BEGIN
-	...
-END my_procedure;
+	validate_(p_account_id);
+	p_result_out := 'Account: ' || p_account_id;
+END format_account;
 /
 ```
 
@@ -323,7 +329,7 @@ END my_procedure;
 
 - Declaration block order: constants → types → variables → cursors → local subprograms.
 - Local subprograms within a standalone unit also follow the trailing `_` private naming convention.
-- No section-header comments are required in standalone units — the declaration block is small enough to read without them. Add them only if the declaration block exceeds ~30 lines.
+- Add section headers only when the declaration block exceeds about 30 lines.
 
 ## Code Formatting
 
@@ -333,7 +339,7 @@ END my_procedure;
 
 ### Indentation
 
-- Use **tabs**, not spaces.
+- Indent with **tabs**. Use spaces for column alignment.
 - Left-align blocks to create a clear vertical line at each level.
 
 ### Case Convention
@@ -347,14 +353,14 @@ First parameter on new line; one parameter per line; closing paren on last param
 
 ```sql
 FUNCTION invoice_address
-    ( p_account_id  accounts.account_id%TYPE
-    , p_date        DATE )
-    RETURN address;
+	( p_account_id  accounts.account_id%TYPE
+	, p_date        DATE )
+	RETURN address;
 
 PROCEDURE do_stuff_rather_long_name
-    ( p_first_parameter   BOOLEAN DEFAULT FALSE
-    , p_second_parameter  service_agreement.agreement_status%TYPE DEFAULT 2
-    , p_third_parameter   currency_amount DEFAULT 0 );
+	( p_first_parameter   BOOLEAN DEFAULT FALSE
+	, p_second_parameter  service_agreement.agreement_status%TYPE DEFAULT k_default_status
+	, p_third_parameter   currency_amount DEFAULT 0 );
 ```
 
 ### Variable Assignments
@@ -380,10 +386,10 @@ Indent continuation lines. Each parameter on its own line when formal layout is 
 
 ```sql
 upload_sales
-( p_company_id
-, p_last_year_date
-, p_rollup_type
-, p_total );
+	( p_company_id
+	, p_last_year_date
+	, p_rollup_type
+	, p_total );
 ```
 
 ## Commenting Style
@@ -392,19 +398,9 @@ upload_sales
 
 - **Comment as you code** — not after.
 - **Explain why, not how.** Don't document what the code plainly says.
-- Use `--` line comments, not `/* ... */` blocks — easier to comment out sections when debugging.
+- Use `--` for ordinary comments. The package spec and body rules above define the only block comment exceptions.
 - Indent comments at the same level as the code they describe.
-- No decorative ASCII art. It creates maintenance burden.
-
-```sql
--- Bad
-/*********************************************************/
-/* Delete all the customers and fire the employees.      */
-/*********************************************************/
-
--- Good
--- Delete all customers and fire all employees:
-```
+- Keep the required package section separators. Omit other decorative ASCII art.
 
 ## PL/SQL Programming Guidelines
 
@@ -427,12 +423,12 @@ Boolean operators (`AND`/`OR`) go at the **start** of the line, not end:
 
 ```sql
 -- Bad
-IF to_char(SYSDATE,'D') > 1 AND
-   mypackage.myprocedure(1,2,3,4) NOT BETWEEN 1 AND 99 THEN
+IF l_active AND
+	l_balance NOT BETWEEN k_min_balance AND k_max_balance THEN
 
 -- Good
-IF to_char(SYSDATE,'D') > 1
-AND mypackage.myprocedure(1,2,3,4) NOT BETWEEN 1 AND 99
+IF l_active
+AND l_balance NOT BETWEEN k_min_balance AND k_max_balance
 THEN
 ```
 
@@ -448,18 +444,20 @@ THEN
 
 ### Loops
 
-- `FOR`/`WHILE` loops should not use explicit `EXIT` — use them when you know the iteration count.
+- Use a numeric `FOR` for a known range and `WHILE` to repeat while a condition is `TRUE`.
+  Avoid explicit `EXIT` in either loop.
 - **Cursor FOR loop** is preferred over `OPEN-FETCH-EXIT-CLOSE` in nearly all cases.
 - Anonymous cursor FOR loops are acceptable:
 
 ```sql
 FOR r IN (
-    SELECT e.employee_id, e.first_name
-    FROM   employees e
-    ORDER BY 1
+	SELECT emp.employee_id
+	     , emp.first_name
+	FROM   employees emp
+	ORDER BY emp.employee_id
 )
 LOOP
-    ...
+	...
 END LOOP;
 ```
 
@@ -470,40 +468,37 @@ Use `OPEN-FETCH-EXIT-CLOSE` only when:
 
 ### Booleans
 
-Use boolean expressions directly — do not use IF to assign TRUE/FALSE:
+Prefer direct Boolean expressions when they preserve `NULL` behavior.
+Ordinary comparisons with `NULL` yield `NULL`, but `IF ... ELSE` takes the `ELSE` branch for both `FALSE` and `NULL`.
+Guard nullable inputs when `NULL` must produce `FALSE`:
 
 ```sql
--- Bad
-IF hiredate < SYSDATE THEN
-    date_in_past := TRUE;
-ELSE
-    date_in_past := FALSE;
-END IF;
-
--- Good
-date_in_past := hiredate < SYSDATE;
-
--- Bad (function return)
-IF total_sal > 10000 THEN
-    RETURN TRUE;
-ELSE
-    RETURN FALSE;
-END IF;
-
--- Good
-RETURN total_sal > 10000;
+l_date_in_past := p_hiredate IS NOT NULL AND p_hiredate < SYSDATE;
 ```
 
-Use boolean variables to name complex conditions:
+Apply the same guard when returning a Boolean:
 
 ```sql
-eligible_for_raise :=
-    total_sal BETWEEN 10000 AND 50000
-    AND emp_status(emp_rec.empno) = 'N'
-    AND months_between(emp_rec.hiredate, SYSDATE) > 10;
+FUNCTION exceeds_threshold_
+	( p_total_salary IN NUMBER )
+	RETURN BOOLEAN
+IS
+	k_salary_threshold CONSTANT NUMBER := 10000;
+BEGIN
+	RETURN p_total_salary IS NOT NULL AND p_total_salary > k_salary_threshold;
+END exceeds_threshold_;
+```
 
-IF eligible_for_raise THEN
-    give_raise(emp_rec.empno);
+Name complex conditions with Boolean variables:
+
+```sql
+l_eligible_for_raise :=
+	l_total_salary BETWEEN k_min_salary AND k_max_salary
+	AND emp_status(r_employee.empno) = k_eligible_status
+	AND l_months_employed > k_min_months;
+
+IF l_eligible_for_raise THEN
+	give_raise(r_employee.empno);
 END IF;
 ```
 
@@ -512,22 +507,22 @@ END IF;
 SQL is almost always faster. Replace PL/SQL loops with single SQL statements when possible:
 
 ```sql
--- Bad: 20 INSERT statements
-FOR i_year IN 1..20 LOOP
-    INSERT INTO table1
-    SELECT * FROM table2
-    WHERE  starting_year = i_year;
+-- Bad: one INSERT per year
+FOR i_year IN k_first_year..k_last_year LOOP
+	INSERT INTO table1
+	SELECT * FROM table2
+	WHERE  starting_year = i_year;
 END LOOP;
 
 -- Good: 1 INSERT statement
 INSERT INTO table1
 SELECT * FROM table2
-WHERE  starting_year BETWEEN 1 AND 20;
+WHERE  starting_year BETWEEN k_first_year AND k_last_year;
 ```
 
 ### Constants
 
-- No magic numbers or literals in code. Declare named constants (`k_` prefix).
+- Use named constants (`k_` prefix) for business thresholds, status codes and other magic literals.
 - Each constant defined in exactly one place.
 - If a variable never changes, convert it to a constant.
 
@@ -547,16 +542,18 @@ Always anchor variable types to column definitions:
 
 ```sql
 -- Bad
-PROCEDURE format_customer ( p_customer_id INTEGER )
+PROCEDURE format_customer
+	( p_customer_id INTEGER )
 IS
-    l_first_name  VARCHAR2(30);
-    l_last_name   VARCHAR2(30);
+	l_first_name  VARCHAR2(30);
+	l_last_name   VARCHAR2(30);
 
 -- Good
-PROCEDURE format_customer ( p_customer_id customers.cst_id%TYPE )
+PROCEDURE format_customer
+	( p_customer_id customers.cst_id%TYPE )
 IS
-    l_first_name  customers.cst_first_name%TYPE;
-    l_last_name   customers.cst_last_name%TYPE;
+	l_first_name  customers.cst_first_name%TYPE;
+	l_last_name   customers.cst_last_name%TYPE;
 ```
 
 Benefits: stays in sync with schema changes; self-documents the relationship to DB columns.
@@ -594,9 +591,9 @@ RAISE errorpkg.fatal_error;
 
 -- Good: stack trace + context
 raise_application_error
-( errorpkg.k_fatal_error
-, 'Credit check failed for account ' || r_acc.acc_id
-, TRUE );
+	( errorpkg.k_fatal_error
+	, 'Credit check failed for account ' || r_acc.acc_id
+	, TRUE );
 ```
 
 ### Error Code Strategy
@@ -633,13 +630,13 @@ Use the same left-alignment rules as PL/SQL. The "right-gutter" alignment style 
 -- Bad (right-gutter)
 SELECT last_name, first_name
   FROM employees
- WHERE department_id = 15
+ WHERE department_id = :department_id
    AND hire_date < SYSDATE;
 
 -- Good (left-aligned)
 SELECT last_name, first_name
 FROM   employees
-WHERE  department_id = 15
+WHERE  department_id = :department_id
 AND    hire_date < SYSDATE;
 ```
 
@@ -654,7 +651,7 @@ FROM   employees e
             ON  c.company_id = e.company_id
        JOIN salary_history sh
             ON  sh.employee_id = e.employee_id
-WHERE  e.hire_date > add_months(SYSDATE, -60)
+WHERE  e.hire_date > add_months(SYSDATE, -:lookback_months)
 AND    EXISTS
        ( SELECT 1
          FROM   some_other_table ot

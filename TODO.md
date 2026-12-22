@@ -28,9 +28,9 @@ reuse the same checks for each agent.
 
 - [x] Classify WHATWG Living Standards as primary sources in `docs/general-guidelines.md`.
   Distinguish published standards from proposals.
-- [ ] In `docs/sql-plsql-rules.md`, declare `p_result_out` as `OUT` and preserve `FALSE` for `NULL` inputs
+- [x] In `docs/sql-plsql-rules.md`, declare `p_result_out` as `OUT` and preserve `FALSE` for `NULL` inputs
   in both Boolean examples.
-- [ ] Reconcile PL/SQL package headers and block comments with the general comment rules.
+- [x] Reconcile PL/SQL package headers and block comments with the general comment rules.
   Require `@return` only for functions.
 - [ ] Correct the OpenCode `instructions` claim in `PROVENANCE.md` using the supported version's loader.
 - [ ] Verify which Codex files `project_doc_max_bytes` limits. Align the installer warning, tests, and docs.

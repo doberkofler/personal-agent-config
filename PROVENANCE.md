@@ -193,6 +193,13 @@ Testing theme-dependent UI with the app's theme is local policy.
 `sql-plsql-rules.md` requires uppercase keywords and lowercase non-keyword code,
 with case preserved in quoted identifiers and string literals. This is local formatting
 policy, not an Oracle requirement.
+The examples follow the Oracle Database 19c PL/SQL Language Reference for
+[parameter modes](https://docs.oracle.com/en/database/oracle/oracle-database/19/lnpls/subprogram-parameters.html),
+[return values](https://docs.oracle.com/en/database/oracle/oracle-database/19/lnpls/RETURN-statement.html),
+[Boolean expressions](https://docs.oracle.com/en/database/oracle/oracle-database/19/lnpls/expressions.html),
+[`IF`](https://docs.oracle.com/en/database/oracle/oracle-database/19/lnpls/IF-statement.html),
+[`FOR`](https://docs.oracle.com/en/database/oracle/oracle-database/19/lnpls/FOR-LOOP-statement.html) and
+[`WHILE`](https://docs.oracle.com/en/database/oracle/oracle-database/19/lnpls/WHILE-LOOP-statement.html).
 
 Examples in the TypeScript documents are guidance; the repository never compiles, lints,
 or tests them. Consuming projects own their configurations, dependency versions,
