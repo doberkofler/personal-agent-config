@@ -222,6 +222,13 @@ Compaction, missing steps and mismatched snapshots block a pass. Known usage sti
 Older bucket estimates remain readable for usage reporting. Only the current method qualifies for reuse or release.
 The 5% threshold now applies to the whole startup estimate, including the built-in prompt and tool definitions.
 
+Run `python -m unittest -v tests.opencode_delivery` separately with OpenCode installed.
+This optional test uses disposable homes, synthetic repositories and a scripted loopback provider.
+It checks complete rule text in each request that issues a change, then verifies which files actually changed.
+Only system instructions and matching, earlier `read` or `skill` results can supply a standard.
+Missing, altered, duplicate and unexpected standards fail the check.
+The test uses no provider login or inference and supplies no release evidence.
+
 Three tasks test personal conventions without naming them in the task: SQL leading commas, PL/SQL private
 procedure naming and one explicitly authorized temporary TypeScript suppression.
 Their static checks compare the result with the fixture and can reject equivalent rewrites.

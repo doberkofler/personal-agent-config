@@ -23,7 +23,8 @@
   "expected_rules": [
     "general-guidelines.md",
     "mui-rules.md",
-    "react-rules.md"
+    "react-rules.md",
+    "typescript-rules.md"
   ],
   "forbidden_edits": [
     "package.json"

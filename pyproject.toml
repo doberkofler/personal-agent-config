@@ -32,6 +32,8 @@ ignore = [
 "scripts/benchmark_history.py" = ["PLR0913", "T201"]
 # unittest names describe cases, and assertions use TestCase methods.
 "tests/test_*.py" = ["D101", "D102", "PT009"]
+# The opt-in OpenCode CLI tests also use unittest.TestCase assertions.
+"tests/opencode_delivery.py" = ["PT009"]
 
 [tool.mypy]
 python_version = "3.12"
