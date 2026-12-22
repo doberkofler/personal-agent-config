@@ -28,6 +28,7 @@ from scripts.benchmark_sessions import (
     Repetition,
     RunMetadata,
     TokenTotals,
+    _command_env,
 )
 from tests.harness import REPO_ROOT
 
@@ -358,6 +359,24 @@ class FakeOpencodeTests(unittest.TestCase):
         base = {"OPENCODE_FAKE_ROOT": str(REPO_ROOT)}
         base.update(values)
         return patch.dict(os.environ, base)
+
+    def test_command_env_isolates_opencode_config_and_preserves_provider_auth(self) -> None:
+        home = self.root / "home"
+        overrides = {
+            "OPENCODE_CLI_CONFIG_CONTENT": '{"theme":{"name":"sentinel"}}',
+            "OPENCODE_CONFIG": str(self.root / "sentinel.json"),
+            "OPENCODE_CONFIG_CONTENT": '{"username":"sentinel"}',
+            "OPENCODE_CONFIG_DIR": str(self.root / "sentinel-config"),
+            "OPENCODE_TEST_HOME": str(self.root / "sentinel-home"),
+        }
+        auth = {"DEEPSEEK_API_KEY": "sentinel-deepseek", "OPENCODE_API_KEY": "sentinel-opencode"}
+        with patch.dict(os.environ, overrides | auth, clear=True):
+            env = _command_env(home)
+        self.assertEqual(str(home), env["HOME"])
+        self.assertEqual(str(home), env["USERPROFILE"])
+        self.assertFalse(overrides.keys() & env.keys())
+        for key, value in auth.items():
+            self.assertEqual(value, env[key])
 
     def test_real_case_inventory_matches_required_tasks(self) -> None:
         cases = benchmark_sessions.load_cases(
