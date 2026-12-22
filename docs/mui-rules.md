@@ -1,7 +1,6 @@
 # MUI Rules
 
-Generic Material UI usage rules. Version-neutral; where behavior is
-version-bound, follow the latest stable MUI.
+For version-specific behavior, follow the latest stable Material UI.
 
 ## Styling
 

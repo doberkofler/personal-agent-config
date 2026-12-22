@@ -53,9 +53,9 @@ reuse the same checks for each agent.
 
 ### Technical standards
 
-- [ ] Remove duplication, obvious defaults, and installer-specific commentary from TypeScript, React, MUI,
+- [x] Remove duplication, obvious defaults, and installer-specific commentary from TypeScript, React, MUI,
   linting, and SQL/PLSQL guidance.
-- [ ] Remove mechanical rules only where the consuming toolchain enforces them.
+- [x] Retain mechanical rules unless the consuming toolchain demonstrably enforces them.
   Retain design rationale, project exceptions, and requirements that tools cannot check.
 - [ ] Move long examples and templates into references. Replace heading-only references with links or explicit
   loading instructions. Verify that references resolve after installation.

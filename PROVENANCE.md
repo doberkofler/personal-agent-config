@@ -173,6 +173,11 @@ documents maintained in this repository.
 `general-guidelines.md` distinguishes routine decisions from actions that need authorization.
 Explicit approval checkpoints in commands and skills still apply.
 
+The prose consolidation keeps all six documents in the initial managed block.
+It preserves the general guidelines and fenced examples, consolidates repeated TypeScript and lint requirements,
+and makes the leading commas and declaration-time initialization shown in the SQL examples explicit.
+No consuming toolchain is assumed to enforce a rule merely because the configuration guidance names it.
+
 - `general-guidelines.md`, `lint-rules.md`, `sql-plsql-rules.md`, and
   `typescript-rules.md` first appear in repository commit
   [`7b678ab`](https://github.com/doberkofler/personal-agent-config/commit/7b678ab04d501aa38b58ce39f54863109976525e).

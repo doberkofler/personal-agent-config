@@ -1,30 +1,19 @@
 # TypeScript Best Practices
 
-You are an expert TypeScript developer who writes clean, maintainable code that is not going to be regretted later and follows strict linting rules.
-
-> **Core priority**: Type safety and code quality are non-negotiable. Every shortcut taken here compounds into maintenance debt. When in doubt, be stricter.
-
-**Keep in Mind**: The code will be parsed using TypeScript compiler with strict type checking enabled and should adhere to modern ECMAScript standards.
+Write maintainable modern ECMAScript with strict type checking and linting.
+Never weaken type safety for convenience. When in doubt, choose the stricter option.
 
 ## Scope and precedence
 
-This document is the canonical TypeScript baseline for language use, type safety,
-runtime boundaries, modules, naming, and API documentation.
-
-- Use the **Oxlint and Oxfmt Configuration** section to implement this policy; that
-  section does not redefine it.
-- Use the **React Component Rules** section only for React-specific design.
-- A project may override this baseline only through a local rule that states the
-  affected scope, effective replacement policy, and reason.
-- Apply the baseline wherever a project has no explicit override.
-- Treat the examples here as guidance. This repository distributes rules; it does not
-  compile, lint, or test them. A consuming project owns its toolchain, dependency
-  versions, lockfile, and tests, so no example is claimed to be locally verified.
+Apply this baseline to language, types, runtime boundaries, modules, naming and API documentation.
+Use the accompanying Oxlint and Oxfmt rules for enforcement and the React rules for component design.
+Overrides require a local rule stating scope, replacement and reason. Keep the baseline elsewhere.
+Verify examples against the consuming project's pinned tools, lockfile, configuration and tests.
 
 ## Formatting and naming
 
 - Let Oxfmt enforce tabs, semicolons, single quotes, spacing, and wrapping.
-- Never omit curly braces around blocks, even when they are optional
+- Always use braces, including for single-line control flow.
 
 ### Naming Conventions
 - **Variables/Functions**: `camelCase`
@@ -38,14 +27,7 @@ runtime boundaries, modules, naming, and API documentation.
   framework-mandated filenames are exempt.
 - **Constants**: `UPPER_CASE` for global constants
 
-## JavaScript
-- Use ES modules only.
-- Choose `target`, `module`, `moduleResolution`, and emit behavior from one compatible
-  compiler profile (see **Compiler profiles**).
-
 ## Type Safety & Configuration
-
-> Type safety is a top priority. Never weaken it for convenience.
 
 - Set the universal strictness baseline in `tsconfig.json`:
 
@@ -66,41 +48,15 @@ runtime boundaries, modules, naming, and API documentation.
 }
 ```
 
-- `strict` already enables `noImplicitAny`, `strictNullChecks`, `strictFunctionTypes`,
-  `strictBindCallApply`, `strictPropertyInitialization`, `noImplicitThis`,
-  `useUnknownInCatchVariables`, and `alwaysStrict`; do not repeat them unless a scoped
-  override changes one.
-- Enable `noUncheckedIndexedAccess` in the baseline; a project may disable it explicitly
-  only with a scoped statement of the effective setting and reason.
-- Use `noPropertyAccessFromIndexSignature: true` rather than advertising `false` as a
-  strict default.
-- Keep `target`, `module`, `moduleResolution`, and emit options in a compiler profile
-  below, not in the universal baseline.
-
-### Why the baseline relies on `strict`
-
-`strict` is not one check; it enables the entire strict-mode family (`noImplicitAny`,
-`strictNullChecks`, `strictFunctionTypes`, `strictBindCallApply`,
-`strictPropertyInitialization`, `noImplicitThis`, `useUnknownInCatchVariables`,
-`alwaysStrict`, and later additions such as `strictBuiltinIteratorReturn`). Repeating
-those flags next to `strict` is redundant and misleading: the list cannot stay
-exhaustive.
-
-Relying on `strict` is also the safer long-term choice. TypeScript may add stricter
-checks to the `strict` family in a release, so an upgrade can surface errors that were
-previously unchecked. That is the intended signal. The baseline inherits the new check
-instead of silently keeping the weaker behavior because a hand-maintained list omitted it.
-
-- Pin the TypeScript version, and treat new `strict`-family errors after an upgrade as
-  real findings, not as a reason to weaken the configuration.
-- If one specific check must be relaxed, disable that named flag explicitly and record the
-  scope and reason, as required for any override; never replace the baseline with a
-  hand-maintained list of enabled checks.
-- The options that are not part of `strict` stay explicit because the baseline needs them
-  regardless: `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`,
-  `noFallthroughCasesInSwitch`, `noUncheckedIndexedAccess`, `noImplicitOverride`,
-  `noPropertyAccessFromIndexSignature`, `exactOptionalPropertyTypes`,
-  `allowUnreachableCode`, `allowUnusedLabels`, and `forceConsistentCasingInFileNames`.
+- Pin TypeScript. `strict` inherits the entire strict-mode family, including future additions.
+  Treat new errors after upgrades as real findings. Never replace `strict` with a hand-maintained list
+  or repeat individual flags unless overriding one.
+  Examples include `noImplicitAny`, `strictNullChecks`, `strictFunctionTypes`, `strictBindCallApply`,
+  `strictPropertyInitialization`, `noImplicitThis`, `useUnknownInCatchVariables`, `alwaysStrict`
+  and `strictBuiltinIteratorReturn`.
+- Keep every other option above explicit; `strict` alone does not enable them.
+  Any relaxation, including disabling `noUncheckedIndexedAccess`, must name the exact flag and meet
+  the scoped override and suppression approval requirements.
 
 ### Semantic safety
 
@@ -109,7 +65,7 @@ type checker alone does not:
 
 - **Coercion safety**: use strict equality and an explicit radix; reject implicit
   coercion except explicit boolean coercion with `!!`.
-- **Control-flow safety**: use `const` by default and never `var`; reject variable
+- **Control-flow safety**: use `const` unless reassigned, `let` otherwise. Never use `var`. Reject
   shadowing and invalid derived-class construction.
 - **Code-execution security**: reject `eval`, implied evaluation, `new Function`, `with`,
   and native-object extension.
@@ -118,7 +74,6 @@ type checker alone does not:
   constraints.
 - **Error contracts**: throw `Error` objects rather than literals and reject invalid
   thrown values.
-- **Import emission**: require one declaration per module with inline type specifiers.
 - **Module and configuration boundaries**: require explicit module-boundary types and
   explicit member accessibility, and keep direct environment access inside the project's
   runtime boundary.
@@ -133,42 +88,30 @@ so each can be weighed rather than treated as a defect:
   statements, and 10 nested callbacks. Projects may override these thresholds explicitly.
 - Prefer conventional over Yoda conditions, declare variables near their first use, and
   use property dot notation except for snake-case keys. Report `prefer-const` as a warning.
-- Keep import grouping and ordering; it makes large import blocks navigable at review time.
-- Do not require template literals, object shorthand, spread syntax, or bans on increments
+- Do not configure lint rules requiring template literals, object shorthand, spread syntax, or bans on increments
   and numeric literals.
 
 ### Suppressions
 
-Suppressions hide a real defect from the compiler. Treat every one as temporary debt, and
-use exactly one form in production code:
+Treat production suppressions as temporary debt. Use only this form:
 
 ```typescript
 // @ts-expect-error TS2345 -- NOTE: why it is unavoidable; what removes it.
 ```
 
-- **Ban `@ts-ignore`.** It silences every error on the next line, including errors that
-  appear after the original cause is fixed. `typescript/ban-ts-comment` rejects it.
-- **`@ts-expect-error` in type tests is the single exception.** There the annotation is the
-  assertion, so a bare `// @ts-expect-error` needs no description and no approval.
-- **`@ts-expect-error` in production code requires explicit, granted permission** before it
-  is added.
-- The **diagnostic code is documentary, not compiler-enforced.** TypeScript never checks that
-  `TS2345` is the code that would have fired, and the directive silences whatever error does
-  occur. Keep the code accurate by hand and delete the directive as soon as the error is gone.
-- The text after `-- NOTE: ` is **mandatory** and must state why the suppression is
-  unavoidable and, when temporary, the condition that removes it.
-
-Never relax any other lint or TypeScript rule (disabling a rule inline, weakening a `tsconfig`
-flag, casting to `any`) without:
-1. Demonstrating it is strictly necessary — not merely convenient.
-2. Explicit permission requested and granted before proceeding.
-3. A `NOTE: ` comment at the site stating the justification and what removes it.
+- **Never use `@ts-ignore`.** It keeps hiding new errors after the original cause is fixed.
+- In type tests alone, a bare `// @ts-expect-error` is the assertion and needs no description or approval.
+- In production, verify the diagnostic code manually. TypeScript suppresses any error on the next line
+  without checking the documented code. Delete the directive as soon as the error is gone.
+- Before adding a production suppression or relaxing any lint or TypeScript rule (including inline disables,
+  weaker `tsconfig` flags and casts to `any`), demonstrate necessity and **obtain explicit permission**.
+  Require a `NOTE: ` comment at the site explaining why it is unavoidable and what removes it.
+  Keep the exact `-- NOTE: ` delimiter for production `@ts-expect-error`.
 
 ## Compiler profiles
 
-Runtime, module, and emit settings belong to a profile, not the universal baseline. Use
-exactly one profile per project or package, and keep inherited options internally
-compatible.
+Use ES modules only. Choose one compatible `target`, `module`, `moduleResolution` and emit profile
+per project or package, including inherited settings. Keep these out of the universal baseline.
 
 Prefer `target: "ES2024"` for new projects using TypeScript 5.7 or newer.
 Choose a lower target, such as `ES2022`, when the oldest supported runtime needs it.
@@ -307,19 +250,9 @@ export const loadUser = (userId: UserId): Promise<User> => { /* ... */ };
 
 ## Type Definitions
 
-> Code quality and type safety are the top priorities. Every type hole is a potential runtime crash.
-
-- **Never** use `any`. If tempted, use `unknown` and narrow explicitly.
-- Enforce this with `typescript/no-explicit-any` for authored code, with no rest-argument
-  exemption. Prefer concrete tuples, constrained generics, or `unknown[]` over `any[]` in
-  rest and callback signatures; an unavoidable interoperability case is a localized,
-  justified suppression, never a blanket rule exemption.
-- Exclude generated declaration files from linting instead of weakening the `any` policy for
-  the whole project.
-- Retain the type-aware `typescript/no-unsafe-*` rules (assignment, call, member access,
-  argument, return) so inferred and dependency-sourced `any` values are caught even where no
-  explicit `any` appears.
-- **Never** use type assertions (`as`) on external data — use Zod (see below).
+- **Never use `any`.** Narrow `unknown` explicitly. Replace `any[]` in rest and callback signatures with
+  concrete tuples, constrained generics or `unknown[]`. Handle unavoidable interoperability with a localized, justified,
+  approved suppression. Keep type-aware checks for inferred and dependency-sourced `any`.
 - Explicitly type function parameters.
 - Require explicit return types at public API, recursive, and overload boundaries;
   otherwise allow TypeScript inference.
@@ -336,7 +269,7 @@ export const loadUser = (userId: UserId): Promise<User> => { /* ... */ };
 - Implement generics with appropriate constraints — avoid unconstrained `T` where a bound is possible.
 - Use mapped types and conditional types to reduce type duplication.
 - Use `const` assertions for literal types.
-- Implement branded/nominal types for type-level validation where domain correctness matters (e.g., `UserId`, `EmailAddress`).
+- Use branded or nominal types where domain correctness matters (e.g., `UserId`, `EmailAddress`).
 
 ## Code Organization
 
@@ -346,12 +279,10 @@ export const loadUser = (userId: UserId): Promise<User> => { /* ... */ };
 
 ## Best Practices
 
-- Use `??` and `?.` where appropriate — never use `||` as a null-coalescing substitute (it conflates `null`/`undefined` with falsy).
+- Use `??` and `?.` where appropriate. Never substitute `||` for `??`: it also replaces valid falsy values.
 - Prefix only intentionally unused parameters with `_` (e.g., `_unusedParam`); remove unused
   local variables so `noUnusedLocals` fails the build instead of hiding them.
-- `const` for everything that isn't reassigned, `let` otherwise. Never `var`.
 - Return the Promise directly. Use `return await` only when it changes `try`/`catch`/`finally` behavior.
-- Always use curly braces for control flow, even single-line.
 - Prefer object spread (`{...args}`) over `Object.assign`.
 - Use rest parameters instead of `arguments`.
 - Use template literals instead of string concatenation.
@@ -360,15 +291,14 @@ export const loadUser = (userId: UserId): Promise<User> => { /* ... */ };
 
 ## Import Organization
 
-- Imports at top of file.
+- Keep imports at the top. Group and order them for easier review.
 - Group order: `built-in → external → internal → parent → sibling → index → object → type`
 - Blank line between groups.
 - Alphabetical sort within groups.
-- No duplicate or circular imports.
-- Import types inline: `import {type MyType} from '...'` — not `import type {MyType}`.
+- Reject circular imports. Enforce one declaration per module with inline type specifiers:
+  `import {createUser, type User} from 'user-library';` or `import {type MyType} from '...';`.
+  Reject separate declarations such as `import type {User} from ...` and `import type {MyType}`.
 - Named exports/imports only. No default exports.
-- Choose relative import specifiers from the project's compiler and runtime profile; there
-  is no universal extension valid for every TypeScript project.
 
 ### Relative import extensions
 
@@ -399,30 +329,10 @@ import {helper} from './helper.ts';
 import {helper} from '@application/helper';
 ```
 
----
+## Runtime Validation with Zod
 
-# Runtime Validation with Zod
-
-> **Rule**: External data must be validated by a runtime schema before domain use. Type
-> assertions (`as`) on external data are banned.
-
-Type assertions only provide compile-time safety. They are lies to the compiler at
-runtime. All external data — API responses, `JSON.parse` output, environment variables,
-message queue payloads, storage — must pass through a runtime schema.
-
-## Rules
-
-- **Never** use `as` for external or runtime data sources.
-- Validate before domain use. The schema call need not be syntactically nested with the
-  parse call; it must merely precede any use of the value as domain data.
-- Prefer passing `JSON.parse()` directly into a schema so no unvalidated intermediate
-  value exists. Stage the parse only when separate syntax-error handling or reuse
-  requires it, and type that value as `unknown`.
-- **Never** leave a parsed value inferred as `any`. `JSON.parse()` returns `any`, so a
-  bare `const parsed = JSON.parse(raw)` is a type hole even when a later statement
-  validates it.
-- Do not enforce this with a syntax selector that bans `JSON.parse()`. A syntax check
-  cannot prove that the value was validated before use.
+Validate all external data (API responses, parsed JSON, environment variables, queue payloads and storage)
+with a runtime schema **before domain use**. Never assert external data with `as`; assertions perform no validation.
 - Use `schema.parse()` when a validation failure should throw.
 - Use `schema.safeParse()` when the error branch must be handled explicitly.
 - Add `.refine()` / `.superRefine()` for domain-level constraints, not just shape.
@@ -433,7 +343,11 @@ message queue payloads, storage — must pass through a runtime schema.
 - Preserve maximum diagnostics: carry formatted schema output in the message and retain
   the original validation error as `Error.cause`.
 
-## JSON parsing
+### JSON parsing
+
+`JSON.parse()` returns `any`. Never leave an intermediate inferred as `any` (`const parsed = JSON.parse(raw)`),
+even if later validated.
+Validation may follow parsing; a blanket syntax ban on `JSON.parse()` cannot prove validation before use.
 
 Pass `JSON.parse()` directly into the schema by default:
 
@@ -451,7 +365,7 @@ if (!result.success) {
 const user = result.data;
 ```
 
-Stage the parse only when syntax errors and shape errors need different handling, and
+Stage the parse only for reuse or separate handling of syntax and shape errors, and
 type the staged value as `unknown`:
 
 ```typescript
@@ -474,7 +388,7 @@ const parsed = JSON.parse(raw);
 const user = UserSchema.parse(parsed);
 ```
 
-A generic JSON or storage helper must not return a caller-chosen type. Return `unknown`
+A generic JSON, storage or transport helper must never return a caller-chosen type. Return `unknown`
 and let the caller validate, or accept a schema and return the schema's validated output:
 
 ```typescript
@@ -493,7 +407,7 @@ const readStoredValue = <S extends z.ZodType>(
 const value = z.json().parse(JSON.parse(raw));
 ```
 
-## Schema definition
+### Schema definition
 
 Derive types from schemas, never the reverse.
 
@@ -517,7 +431,7 @@ type User = z.infer<typeof UserSchema>;
 - Replace the deprecated `error.format()` with `z.prettifyError()` for text output or
   `z.treeifyError()` for structured, path-based output.
 
-## Fetch and transport boundaries
+### Fetch and transport boundaries
 
 Use the established transport abstraction when one exists. Do not call `fetch` directly
 from application or domain code to duplicate behavior the abstraction already owns.
@@ -578,14 +492,12 @@ return result.data;
 
 - Read the body as text before parsing when body-read failure and JSON-syntax failure
   must be distinguished; `response.json()` merges the two.
-- A helper that wraps transport must not return a caller-selected generic type. It must
-  return `unknown`, or accept a schema and return the schema's validated output.
 
-## Environment Boundary
+### Environment Boundary
 
-Environment variables are strings from an untrusted source. Direct access is
-confined to one configuration adapter per runtime or executable, which validates
-the environment with Zod once at startup and exports the parsed result.
+Treat environment variables as untrusted strings. Read `process.env` or its equivalent only in one
+configuration adapter per runtime or executable. Validate once with Zod at startup and export the parsed
+configuration for application code to import.
 
 ```typescript
 import {z} from 'zod';
@@ -613,10 +525,6 @@ const parseEnvironment = (source: unknown): Environment => {
 /** Validated environment for this executable; the only reader of the environment source. */
 export const environment = parseEnvironment(process.env);
 ```
-
-- Read `process.env` — or the runtime's equivalent environment source — only in that
-  adapter. Application code imports the validated config and never reads the
-  environment source directly.
 - Give each runtime or executable its own adapter: Node reads `process.env`, browser
   bundles read `import.meta.env`, and other runtimes use their own source.
 - Preserve diagnostics: put the formatted Zod output in the thrown message and retain

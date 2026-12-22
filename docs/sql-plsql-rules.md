@@ -16,38 +16,28 @@
 | Other PL/SQL                           | `.pls`    |
 | Other SQL                              | `.sql`    |
 
-**Rules:**
-
-- Maintain code in text files — not via TOAD/SQL Developer direct edit. Enables version control.
+- Maintain versioned text files. Avoid direct edits in TOAD or SQL Developer.
 - Keep package specs and bodies in **separate files** so body changes can be deployed independently.
 
 ## Identifier Naming Conventions
 
 Identifiers follow the pattern: `<Scope><Type><PrimaryIdentifier><Modifier><Suffix>`
 
-Only **Scope** and **PrimaryIdentifier** are mandatory.
-Use the **minimum** that is still unambiguous. Do not burden names with redundant metadata obtainable from context.
+Require scope and a meaningful primary identifier. Add other markers only to resolve ambiguity.
 
-### Scope Prefixes
-
-| Prefix | Meaning                            |
-| ------ | ---------------------------------- |
-| `g_`   | Global (package-level) variable    |
-| `l_`   | Local variable (within subprogram) |
-| `p_`   | Parameter                          |
-
-### Type Prefixes
+### Scope and type prefixes
 
 | Prefix | Type                   | Example          |
 | ------ | ---------------------- | ---------------- |
 | `k_`   | Constant               | `k_mailhost`     |
 | `g_`   | Package-level variable | `g_loop_count`   |
 | `l_`   | Local variable         | `l_loop_count`   |
+| `p_`   | Parameter              | `p_account_id`   |
 | `c_`   | Cursor                 | `c_employees`    |
 | `cp_`  | Cursor parameter       | `cp_employee_id` |
 | `r_`   | Record                 | `r_employee`     |
 
-### Parameter Suffixes (OUT/INOUT only; IN is default and needs no suffix)
+### Parameter suffixes (`IN` is the default)
 
 | Suffix   | Direction |
 | -------- | --------- |
@@ -57,7 +47,8 @@ Use the **minimum** that is still unambiguous. Do not burden names with redundan
 
 ### Private Subprogram Suffix
 
-Append `_` to functions and procedures declared **only in the package body**:
+Reserve a trailing `_` as the sole privacy marker. Append it to every function and procedure
+declared only in the package body, including forward declarations:
 
 ```sql
 -- Public (declared in spec and body)
@@ -73,18 +64,12 @@ PROCEDURE validate_credit_
 	( p_account_id accounts.account_id%TYPE );
 ```
 
-**Rules:**
-
-- Use `_` as the sole privacy marker, including in forward declarations.
-- Reserve it for private subprograms.
-
 ### Naming Rules
 
-- **Primary identifier is paramount.** All prefixes/suffixes are secondary.
 - No random abbreviations. If `flgtdt` isn't obviously `flight_date`, don't use it.
 - If a name feels too long, think harder — don't truncate vowels. `ODI_LOE_BY_AC_PD_L1` is not acceptable.
 - Use plurals for cursors and collections (they represent sets); use singular for records.
-- Never name a cursor `c1`. If you're numbering cursors, you haven't named them.
+- Name cursors after the table or view. Never number them (`c1`).
 
 ## Specific Identifier Patterns
 
@@ -136,7 +121,6 @@ Distinguish collection subtypes only when necessary:
 - `_aatt` — associative array
 - `_vatt` — varray
 - `_ntt` — nested table
-- `_tt` — generic (use this unless distinction matters)
 
 ### PL/SQL Record Type
 
@@ -333,14 +317,7 @@ END format_account;
 
 ## Code Formatting
 
-### Core Principle
-
-> Format to show **logical structure**. Not for aesthetics. Structure should be visible — if it looks bad, that's information.
-
-### Indentation
-
-- Indent with **tabs**. Use spaces for column alignment.
-- Left-align blocks to create a clear vertical line at each level.
+Show logical structure with left-aligned blocks. Indent with **tabs** and align columns with spaces.
 
 ### Case Convention
 
@@ -365,7 +342,7 @@ PROCEDURE do_stuff_rather_long_name
 
 ### Variable Assignments
 
-One statement per line. Space around operators:
+Use one statement per line, spaces around operators and aligned assignments. Prefer initialization at declaration:
 
 ```sql
 -- Bad
@@ -394,10 +371,7 @@ upload_sales
 
 ## Commenting Style
 
-### Rules
-
-- **Comment as you code** — not after.
-- **Explain why, not how.** Don't document what the code plainly says.
+- Write comments as you code. Explain decisions and omit obvious mechanics.
 - Use `--` for ordinary comments. The package spec and body rules above define the only block comment exceptions.
 - Indent comments at the same level as the code they describe.
 - Keep the required package section separators. Omit other decorative ASCII art.
@@ -446,8 +420,7 @@ THEN
 
 - Use a numeric `FOR` for a known range and `WHILE` to repeat while a condition is `TRUE`.
   Avoid explicit `EXIT` in either loop.
-- **Cursor FOR loop** is preferred over `OPEN-FETCH-EXIT-CLOSE` in nearly all cases.
-- Anonymous cursor FOR loops are acceptable:
+- Prefer cursor `FOR` loops, including anonymous cursors:
 
 ```sql
 FOR r IN (
@@ -504,7 +477,7 @@ END IF;
 
 ### Prefer SQL Over PL/SQL
 
-SQL is almost always faster. Replace PL/SQL loops with single SQL statements when possible:
+Replace procedural loops with a single SQL statement where possible to avoid repeated execution:
 
 ```sql
 -- Bad: one INSERT per year
@@ -533,12 +506,13 @@ k_ship_standard CONSTANT VARCHAR2(10) := 'STANDARD';
 
 ### Variable Discipline
 
-- One variable, one purpose. Never reuse a variable for two different things.
+- Give each variable one purpose.
 - Remove unused variables. Use PL/SQL compile-time warnings and PL/Scope to detect them.
 
 ### Use `%TYPE`
 
-Always anchor variable types to column definitions:
+Anchor variables and parameters corresponding to columns with `%TYPE` to document the relationship
+and track schema changes:
 
 ```sql
 -- Bad
@@ -555,8 +529,6 @@ IS
 	l_first_name  customers.cst_first_name%TYPE;
 	l_last_name   customers.cst_last_name%TYPE;
 ```
-
-Benefits: stays in sync with schema changes; self-documents the relationship to DB columns.
 
 ### Use `%ROWTYPE` for Records
 
@@ -618,13 +590,13 @@ Only log at the topmost error-handling level; propagate via `raise_application_e
 
 ### Keep It Simple
 
-Avoid a proliferation of application-specific named exceptions that callers have to test for. The calling procedure usually doesn't care _why_ the callee failed — it just failed. Put cleanup logic inside the procedure that fails, not in every caller.
+Avoid separate named exceptions for failures callers handle alike. Clean up inside the failing procedure.
 
 ## SQL Layout Guidelines
 
 ### Left-Align Everything
 
-Use the same left-alignment rules as PL/SQL. The "right-gutter" alignment style is rejected:
+Left-align SQL clauses. This example isolates clause alignment:
 
 ```sql
 -- Bad (right-gutter)
@@ -641,6 +613,9 @@ AND    hire_date < SYSDATE;
 ```
 
 ### One Expression Per Line
+
+Put each projection on its own line. Align the expressions and use aligned **leading commas**.
+Apply the same comma placement to multiline argument lists, INSERT columns and VALUES.
 
 ```sql
 SELECT e.last_name
@@ -726,9 +701,6 @@ JOIN departments d
 
 Join conditions should flow in the same left-to-right order as the FROM clause.
 
-## Summary: The Two Non-Negotiables
+## Clarity
 
-If nothing else, enforce these:
-
-1. **Give everything meaningful names.**
-2. **If anything is not obvious, change it so it is — and if you can't, explain it with a comment.**
+Use meaningful names throughout. Simplify unclear code or explain it in a comment when simplification is impossible.
