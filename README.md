@@ -234,25 +234,33 @@ qualify for release verification; quick results are never promoted.
 
 Progress shows per-session and cumulative tokens plus a conservative peak-price estimate.
 `./benchmark.sh --usage` reports retained evidence totals in uncached input, cached input,
-output, reasoning, total tokens, and estimated off-peak/peak USD. Estimates use DeepSeek Flash
-list prices and treat reasoning as output, so they are conservative. Actual provider billing
-can differ.
+cached writes, output, reasoning, total tokens, and estimated off-peak/peak USD. DeepSeek Flash
+uses its list prices, local `ollama/*` models cost zero, and other models are reported as
+unpriced (`n/a`) rather than assigned DeepSeek prices. Reasoning is conservatively billed as
+output, so estimates can differ from actual provider billing.
 
 A suite reuses a fresh passing matching decision when inputs, model, and OpenCode version are
-unchanged; remove `.baseline/quick/decision.json` or `.baseline/live/decision.json` to force a
-rerun. Before launching each session, the runner checks `OPENCODE_BENCHMARK_BUDGET_USD`
-(defaults: quick and single case 0.25, full 1.00) and
+unchanged. Matching incomplete runs checkpoint after every session and resume only complete
+sessions when inputs, model, and OpenCode version still match; remove `.baseline/quick` or
+`.baseline/live` to force new sessions. Completed local runs are archived as sanitized records
+under `.baseline/local-history`; usage reporting scans that archive and current evidence
+without double-counting identical copies. Before launching each session, the runner checks
+`OPENCODE_BENCHMARK_BUDGET_USD` (defaults: quick and single case 0.25, full 1.00) and
 `OPENCODE_BENCHMARK_DAILY_BUDGET_USD` (default 2.00), using conservative peak cost and a UTC
-daily ledger at `.baseline/usage-ledger.json`. In-flight requests can exceed the check, so these
-are launch safeguards rather than provider-enforced billing caps.
+daily ledger at `.baseline/usage-ledger.json`. Initial and retry sessions share one run budget.
+Budgets require a priced model (`deepseek/deepseek-flash` or `ollama/*`). In-flight requests can
+exceed the check, so these are launch safeguards rather than provider-enforced billing caps.
 
 The live workflow runs weekly and on distribution changes to `main`. The
 [Baseline Monitor](.github/workflows/baseline-monitor.yml) runs daily, keeps trends, opens or
 updates one issue per active regression, and closes recovered issues after eight days without
 a fresh live run. Release builds require current passing live evidence for the same
 distribution, installer, cases, scorer, policy, and reference revision within eight days;
-the measured OpenCode version is retained in history. If evidence is missing or stale, the protected release gate runs the live
-suite for the tag and blocks publication until it passes. See
+the measured OpenCode version is retained in history. If evidence is missing, stale, or failed
+and hosted inference is not configured, the release gate fails closed. If `OPENCODE_MODEL` is
+set, the protected live gate runs the suite for the tag and must pass before publication. With
+hosted inference disabled, publish the sanitized records from
+`.baseline/local-history/records/live/opencode/` to `baseline-history` before tagging. See
 [`baseline-ci-plan.md`](baseline-ci-plan.md) for the design and deferred agent scope.
 
 ## Cut a release

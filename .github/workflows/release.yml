@@ -107,10 +107,11 @@ jobs:
           set -e
           if [ "${status}" -eq 0 ]; then
             echo "needs_live=false" >> "${GITHUB_OUTPUT}"
-          elif [ "${status}" -eq 10 ]; then
+          elif [ "${status}" -eq 10 ] && [ -n "${OPENCODE_MODEL}" ]; then
             echo "needs_live=true" >> "${GITHUB_OUTPUT}"
           else
-            exit "${status}"
+            echo "Release blocked: current passing live evidence is missing, or hosted inference is disabled." >&2
+            exit 1
           fi
 
   live-gate:
@@ -171,7 +172,8 @@ jobs:
             --run-attempt "${GITHUB_RUN_ATTEMPT}" \
             --workflow "${GITHUB_WORKFLOW}" \
             --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
-            --trigger "release"
+            --trigger "release" \
+            --budget-usd 1.00
 
       - name: Prepare history worktree
         shell: bash
@@ -228,7 +230,8 @@ jobs:
       always() &&
       needs.verify.result == 'success' &&
       needs.gate.result == 'success' &&
-      (needs.live-gate.result == 'success' || needs.live-gate.result == 'skipped')
+      (needs.live-gate.result == 'success' ||
+       (needs.live-gate.result == 'skipped' && needs.gate.outputs.needs_live != 'true'))
     runs-on: ubuntu-latest
     permissions:
       contents: write

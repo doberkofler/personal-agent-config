@@ -149,3 +149,6 @@ Use temporary repositories with fixed initial state. Score observable output, fi
 - [x] Report tokens and conservative estimated cost, provide a quick default comparison with
   explicit full validation, reuse unchanged passing evidence, and enforce per-run and UTC daily
   launch budgets. Only full evidence qualifies for release verification.
+- [x] Share run budgets across retries, price only known models, aggregate all repetition
+  tokens, resume checkpointed sessions, retain local usage history, and fail closed when live
+  evidence is missing or hosted inference is disabled.

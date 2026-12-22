@@ -70,6 +70,22 @@ class IdentityTests(unittest.TestCase):
         self.assertTrue(readme.startswith("# Personal Agent Configuration\n"), readme[:40])
         self.assertNotIn("awesome-ai-prompts", readme)
 
+    def test_release_blocks_when_live_evidence_is_missing_without_hosted_inference(self) -> None:
+        root = validators.REPO_ROOT
+        workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            'elif [ "${status}" -eq 10 ] && [ -n "${OPENCODE_MODEL}" ]; then',
+            workflow,
+        )
+        self.assertIn(
+            "Release blocked: current passing live evidence is missing, or hosted inference is disabled.",
+            workflow,
+        )
+        self.assertIn(
+            "(needs.live-gate.result == 'skipped' && needs.gate.outputs.needs_live != 'true')",
+            workflow,
+        )
+
 
 class SelfCheckTests(unittest.TestCase):
     """Guard the validators against silently passing on broken input."""

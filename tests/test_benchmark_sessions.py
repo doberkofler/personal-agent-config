@@ -426,7 +426,7 @@ class FakeOpencodeTests(unittest.TestCase):
                 REPO_ROOT,
                 self.policy,
                 executable=str(self.executable),
-                model="test/model",
+                model=benchmark_sessions.DEFAULT_MODEL,
                 run=_run_metadata(),
                 repetitions=1,
                 cases_dir=self.cases,
@@ -440,6 +440,135 @@ class FakeOpencodeTests(unittest.TestCase):
         stored = json.loads(ledger.read_text(encoding="utf-8"))
         self.assertEqual(1, stored["schema_version"])
         self.assertTrue(stored["days"])
+
+    def test_run_evidence_resumes_only_missing_sessions_and_checkpoints_progress(self) -> None:
+        checkpoint = self.root / "checkpoint.json"
+        real = benchmark_sessions._run_session  # noqa: SLF001 - exercise resume around the real runner.
+        first_calls: list[str] = []
+
+        def first_session(  # noqa: PLR0913 - mirrors the runner signature under test.
+            *,
+            root: Path,
+            case: benchmark_sessions.Case,
+            variant: str,
+            executable: str,
+            model: str,
+            timeout: int,
+            repetition_number: int,
+        ) -> Repetition:
+            first_calls.append(variant)
+            if variant == "reference":
+                return benchmark_sessions._incomplete(  # noqa: SLF001 - simulate a failed session.
+                    repetition_number, "simulated failure"
+                )
+            return real(
+                root=root,
+                case=case,
+                variant=variant,
+                executable=executable,
+                model=model,
+                timeout=timeout,
+                repetition_number=repetition_number,
+            )
+
+        with self._env(), patch.object(benchmark_sessions, "_run_session", side_effect=first_session):
+            partial = benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                self.policy,
+                executable=str(self.executable),
+                model="test/model",
+                run=_run_metadata(),
+                repetitions=1,
+                cases_dir=self.cases,
+                on_update=lambda item: _write_json(checkpoint, item.to_obj()),
+            )
+        self.assertEqual(["control", "reference", "candidate"], first_calls)
+        self.assertEqual("incomplete", partial.status)
+        stored = benchmark_sessions.load_evidence(checkpoint)
+        self.assertEqual("incomplete", stored.status)
+        self.assertEqual("incomplete", stored.cases["probe"]["reference"][0].status)
+
+        resumed_calls: list[str] = []
+
+        def second_session(  # noqa: PLR0913 - mirrors the runner signature under test.
+            *,
+            root: Path,
+            case: benchmark_sessions.Case,
+            variant: str,
+            executable: str,
+            model: str,
+            timeout: int,
+            repetition_number: int,
+        ) -> Repetition:
+            resumed_calls.append(variant)
+            return real(
+                root=root,
+                case=case,
+                variant=variant,
+                executable=executable,
+                model=model,
+                timeout=timeout,
+                repetition_number=repetition_number,
+            )
+
+        with (
+            self._env(),
+            patch.object(benchmark_sessions, "_run_session", side_effect=second_session),
+        ):
+            resumed = benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                self.policy,
+                executable=str(self.executable),
+                model="test/model",
+                run=_run_metadata(),
+                repetitions=1,
+                cases_dir=self.cases,
+                previous=stored,
+            )
+        self.assertEqual(["reference"], resumed_calls)
+        self.assertEqual("complete", resumed.status)
+        self.assertEqual(1, len(resumed.cases["probe"]["reference"]))
+        self.assertEqual("complete", resumed.cases["probe"]["reference"][0].status)
+        mismatch_calls: list[str] = []
+
+        def mismatch_session(  # noqa: PLR0913 - mirrors the runner signature under test.
+            *,
+            root: Path,
+            case: benchmark_sessions.Case,
+            variant: str,
+            executable: str,
+            model: str,
+            timeout: int,
+            repetition_number: int,
+        ) -> Repetition:
+            mismatch_calls.append(variant)
+            return real(
+                root=root,
+                case=case,
+                variant=variant,
+                executable=executable,
+                model=model,
+                timeout=timeout,
+                repetition_number=repetition_number,
+            )
+
+        incompatible = replace(resumed, environment=replace(resumed.environment, model="other/model"))
+        with (
+            self._env(),
+            patch.object(benchmark_sessions, "_run_session", side_effect=mismatch_session),
+        ):
+            fresh = benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                self.policy,
+                executable=str(self.executable),
+                model="test/model",
+                run=_run_metadata(),
+                repetitions=1,
+                cases_dir=self.cases,
+                previous=incompatible,
+            )
+        self.assertEqual(["control", "reference", "candidate"], mismatch_calls)
+        self.assertEqual("complete", fresh.status)
 
     def test_run_evidence_marks_failures_and_missing_telemetry_incomplete(self) -> None:
         with self._env(OPENCODE_FAKE_RUN_FAIL="1"):
@@ -995,7 +1124,7 @@ class LiveCommandTests(unittest.TestCase):
         self.assertEqual("pass", decision["status"])
 
     def test_usage_command_reports_tokens_and_estimated_cost(self) -> None:
-        evidence = _evidence()
+        evidence = _evidence(model=benchmark_sessions.DEFAULT_MODEL)
         evidence_path = self.root / "usage-evidence.json"
         _write_json(evidence_path, evidence.to_obj())
         output = io.StringIO()
@@ -1057,12 +1186,58 @@ class LiveCommandTests(unittest.TestCase):
             self.assertEqual(0, benchmark_sessions.main(args))
         self.assertIn("reusing current live decision", output.getvalue())
 
-    def test_suite_retries_flagged_case_and_confirms_regression(self) -> None:
+    def test_suite_resume_passes_matching_previous_evidence(self) -> None:
+        output_dir = self.root / "resume"
+        partial = _evidence(status="incomplete", missing=("probe.reference: simulated",))
+        partial = replace(
+            partial,
+            environment=replace(
+                partial.environment,
+                settings_digest=benchmark_sessions._settings_digest("test/model"),  # noqa: SLF001 - fixture setup.
+            ),
+        )
+        final = _evidence()
+        _write_json(output_dir / "initial-evidence.json", partial.to_obj())
+        with (
+            patch.object(benchmark_sessions, "current_inputs", return_value=final.inputs),
+            patch.object(benchmark_sessions, "_version", return_value="2.6.7"),
+            patch.object(benchmark_sessions, "run_evidence", return_value=final) as run,
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(
+                0,
+                benchmark_sessions.main(
+                    [
+                        "suite",
+                        "--root",
+                        str(REPO_ROOT),
+                        "--policy",
+                        str(self.policy_path),
+                        "--cases-dir",
+                        str(self.cases),
+                        "--opencode",
+                        str(self.executable),
+                        "--model",
+                        "test/model",
+                        "--output-dir",
+                        str(output_dir),
+                        "--resume",
+                    ]
+                ),
+            )
+        previous = run.call_args.kwargs["previous"]
+        self.assertIsNotNone(previous)
+        self.assertEqual("incomplete", previous.status)
+        self.assertEqual("pass", json.loads((output_dir / "decision.json").read_text())["status"])
+        archived = list((self.root / "local-history" / "records" / "live" / "opencode").glob("*-decision.json"))
+        self.assertEqual(1, len(archived))
+
+    def test_suite_retries_flagged_case_with_shared_budget_and_confirms_regression(self) -> None:
         output_dir = self.root / "suite"
         initial = _evidence(candidate_startup=5000, candidate_passed=False)
         retry = _evidence(candidate_startup=5000, candidate_passed=False)
         with (
-            patch.object(benchmark_sessions, "run_evidence", side_effect=[initial, retry]),
+            patch.object(benchmark_sessions, "run_evidence", side_effect=[initial, retry]) as run,
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(
@@ -1085,11 +1260,132 @@ class LiveCommandTests(unittest.TestCase):
                     ]
                 ),
             )
+        self.assertEqual(2, run.call_count)
+        first_budget = run.call_args_list[0].kwargs["budget"]
+        second_budget = run.call_args_list[1].kwargs["budget"]
+        self.assertIs(first_budget, second_budget)
         decision = json.loads((output_dir / "decision.json").read_text(encoding="utf-8"))
         self.assertEqual("fail", decision["status"])
         self.assertIn("probe", decision["confirmed_cases"])
         self.assertTrue((output_dir / "initial-evidence.json").is_file())
         self.assertTrue((output_dir / "retry-evidence.json").is_file())
+
+    def test_single_case_archives_local_usage_history_without_double_counting(self) -> None:
+        env = {"OPENCODE_FAKE_ROOT": str(REPO_ROOT)}
+        output = self.root / ".baseline" / "live" / "evidence.json"
+        args = [
+            "run",
+            "--root",
+            str(REPO_ROOT),
+            "--policy",
+            str(self.policy_path),
+            "--cases-dir",
+            str(self.cases),
+            "--opencode",
+            str(self.executable),
+            "--model",
+            benchmark_sessions.DEFAULT_MODEL,
+            "--case",
+            "probe",
+            "--repetitions",
+            "1",
+            "--output",
+            str(output),
+            "--resume",
+        ]
+        with patch.dict(os.environ, env), redirect_stdout(io.StringIO()):
+            self.assertEqual(0, benchmark_sessions.main(args))
+            self.assertEqual(0, benchmark_sessions.main(args))
+        archive = self.root / ".baseline" / "local-history"
+        self.assertEqual(1, len(list(archive.rglob("*.json"))))
+        fresh_args = [item for item in args if item != "--resume"]
+        with patch.dict(os.environ, env), redirect_stdout(io.StringIO()):
+            self.assertEqual(0, benchmark_sessions.main(fresh_args))
+        self.assertEqual(2, len(list(archive.rglob("*.json"))))
+        rendered = io.StringIO()
+        with redirect_stdout(rendered):
+            self.assertEqual(
+                0,
+                benchmark_sessions.main(["usage", "--path", str(archive), "--path", str(output.parent), "--json"]),
+            )
+        payload = json.loads(rendered.getvalue())
+        self.assertEqual(2, len(payload["rows"]))
+        self.assertGreater(payload["total"]["tokens"], 0)
+        self.assertGreater(payload["total"]["cost_peak_usd"], payload["total"]["cost_off_peak_usd"])
+
+    def test_usage_is_model_aware_and_counts_cache_writes(self) -> None:
+        tokens = TokenTotals(
+            input=1000,
+            output=100,
+            reasoning=50,
+            cache_read=2000,
+            cache_write=300,
+            source="context_usage_steps",
+        )
+        rep = replace(_rep(), session_tokens=tokens)
+        cases: dict[str, dict[str, tuple[Repetition, ...]]] = {
+            "probe": {"control": (rep,), "reference": (rep,), "candidate": (rep,)}
+        }
+        base = _evidence()
+        deepseek = replace(
+            base, environment=replace(base.environment, model=benchmark_sessions.DEFAULT_MODEL), cases=cases
+        )
+        ollama = replace(base, environment=replace(base.environment, model="ollama/qwen4:35b"), cases=cases)
+        unknown = replace(base, environment=replace(base.environment, model="other/unpriced"), cases=cases)
+        paths: list[str] = []
+        for name, evidence in (("deepseek", deepseek), ("ollama", ollama), ("unknown", unknown)):
+            path = self.root / f"{name}.json"
+            _write_json(path, evidence.to_obj())
+            paths.extend(("--path", str(path)))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(0, benchmark_sessions.main(["usage", *paths, "--json"]))
+        rows = {Path(row["path"]).stem: row for row in json.loads(output.getvalue())["rows"]}
+        self.assertEqual(900, rows["deepseek"]["cache_write"])
+        self.assertGreater(rows["deepseek"]["cost_peak_usd"], 0)
+        self.assertEqual(0, rows["ollama"]["cost_off_peak_usd"])
+        self.assertEqual(0, rows["ollama"]["cost_peak_usd"])
+        self.assertIsNone(rows["unknown"]["cost_off_peak_usd"])
+        self.assertIsNone(rows["unknown"]["cost_peak_usd"])
+        rendered = io.StringIO()
+        with redirect_stdout(rendered):
+            self.assertEqual(0, benchmark_sessions.main(["usage", "--path", str(self.root / "unknown.json")]))
+        self.assertIn("n/a", rendered.getvalue())
+
+    def test_variant_summary_sums_every_repetition(self) -> None:
+        first = replace(
+            _rep(),
+            session_tokens=TokenTotals(100, 20, 5, 50, 10, "context_usage_steps"),
+        )
+        second = replace(
+            _rep(),
+            session_tokens=TokenTotals(200, 30, 7, 70, 20, "context_usage_steps"),
+        )
+        summary = benchmark_sessions._variant_summary((first, second))  # noqa: SLF001 - validate aggregate summary.
+        tokens = summary["session_tokens"]
+        self.assertIsInstance(tokens, dict)
+        assert isinstance(tokens, dict)  # noqa: S101 - narrow value for test assertions.
+        self.assertEqual(300, tokens["input"])
+        self.assertEqual(50, tokens["output"])
+        self.assertEqual(12, tokens["reasoning"])
+        self.assertEqual(120, tokens["cache_read"])
+        self.assertEqual(30, tokens["cache_write"])
+        missing = benchmark_sessions._variant_summary(  # noqa: SLF001 - validate aggregate summary.
+            (first, replace(second, session_tokens=None))
+        )
+        self.assertIsNone(missing["session_tokens"])
+
+    def test_budget_rejects_unpriced_model_and_allows_local_zero_cost(self) -> None:
+        with self.assertRaises(LiveError):  # noqa: PT027 - unittest assertion used by this repository.
+            benchmark_sessions._TokenBudget(  # noqa: SLF001 - validate budget construction.
+                model="other/unpriced", run_budget_usd=1.0, daily_budget_usd=None, ledger_path=None
+            )
+        local = benchmark_sessions._TokenBudget(  # noqa: SLF001 - validate budget construction.
+            model="ollama/qwen4:35b", run_budget_usd=0.01, daily_budget_usd=None, ledger_path=None
+        )
+        local.record(TokenTotals(1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000, "context_usage_steps"))
+        self.assertEqual(0.0, local.run_cost)
+        self.assertIsNone(local.exhausted())
 
 
 if __name__ == "__main__":

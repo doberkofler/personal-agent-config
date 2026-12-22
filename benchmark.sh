@@ -17,8 +17,11 @@ usage() {
 Usage:
   ./benchmark.sh [case-id]   Run one case (3 sessions), or a quick 1-repetition suite by default.
   ./benchmark.sh --full      Run the full 3-repetition release-qualifying suite.
-  ./benchmark.sh --usage     Report tokens and estimated cost from existing evidence.
+  ./benchmark.sh --usage     Report tokens and estimated cost from persisted evidence.
   ./benchmark.sh --help      Show this help.
+
+Matching incomplete runs resume complete sessions. Completed runs are archived under
+.baseline/local-history. Priced models: deepseek/deepseek-flash and local ollama/*.
 
 Environment:
   OPENCODE_MODEL                       Default: deepseek/deepseek-flash
@@ -59,6 +62,7 @@ case "${1:-}" in
             --revision "$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
             --trigger local \
             --reuse \
+            --resume \
             --budget-usd "$budget" \
             --daily-budget-usd "$daily_budget" \
             --ledger "$ledger"
@@ -75,6 +79,7 @@ case "${1:-}" in
             --trigger local \
             --quick \
             --reuse \
+            --resume \
             --budget-usd "$budget" \
             --daily-budget-usd "$daily_budget" \
             --ledger "$ledger"
@@ -100,6 +105,7 @@ exec "$python" -m scripts.benchmark_sessions run \
     --case "$1" \
     --revision "$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
     --trigger local \
+    --resume \
     --budget-usd "$budget" \
     --daily-budget-usd "$daily_budget" \
     --ledger "$ledger"

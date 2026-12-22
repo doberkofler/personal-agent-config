@@ -79,7 +79,8 @@ jobs:
             --run-attempt "${GITHUB_RUN_ATTEMPT}" \
             --workflow "${GITHUB_WORKFLOW}" \
             --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
-            --trigger "${GITHUB_EVENT_NAME}"
+            --trigger "${GITHUB_EVENT_NAME}" \
+            --budget-usd 1.00
 
       - name: Publish live summary
         if: always()

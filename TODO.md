@@ -126,6 +126,11 @@ Cover the installer, release scripts, helpers, and tests on supported Python ver
 - [x] `7334c18` — Report upstream revision, integrity, and synchronization separately.
   Fail `--check` on local drift or pending rule, command, and skill changes, including partial installations.
   Keep upstream revision informational.
+- [x] `67141e8` — Add token and cost reporting, quick/full benchmark modes, evidence reuse,
+  launch budgets, PL/SQL scorer fixes, and OpenCode upgrade coverage.
+- [x] Local benchmark follow-up — Share budgets across retries, price models accurately,
+  aggregate repetition tokens, resume checkpoints, retain local usage history, and fail closed
+  on missing release evidence.
 
 ## Decisions already made
 
