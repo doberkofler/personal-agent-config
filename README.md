@@ -295,6 +295,33 @@ of that case (three sessions) without evaluation and writes `.baseline/live/evid
 Only a fresh passing `--full` decision with mode `full` and the policy repetition count can
 qualify for release verification; quick results are never promoted.
 
+### Measure selective profiles
+
+`./benchmark.sh --profiles` starts a **fresh, paid** DeepSeek Flash comparison by default.
+It sends synthetic tasks, applicable rules, tool definitions and session messages to DeepSeek.
+The [profile runner](scripts/benchmark_profiles.py) uses a private loopback endpoint to inspect each
+request in memory and forward it to the selected provider.
+The child process receives a temporary token. The provider login stays in the runner.
+Use `OPENCODE_MODEL=ollama/<local-model>` with a locally served model for local inference.
+
+Each invocation runs the 13 tasks three times per variant, with the full run and daily budgets.
+The control has no installed rules. The reference uses the pinned global distribution.
+Only the candidate uses the [explicit launch profiles](benchmarks/opencode-profiles.md).
+The runner checks each selection against the fixture's independent expectations before starting.
+It compares snapshots between requests to attribute edits, including shell changes.
+An unobserved request or ambiguous edit order makes the measurement incomplete.
+Multiple changes within one turn are visible only through their net effect.
+
+The runner checkpoints sanitized metrics after each session in `.baseline/profiles/<run>/evidence.json`.
+It writes `evaluation.json` alongside them. It never schedules a retry or writes a release decision.
+Flags are unconfirmed. Compare a complete run offline with:
+
+```bash
+python -m scripts.compare_profiles .baseline/profiles/<run>/evidence.json
+```
+
+### Usage, budgets and release evidence
+
 Progress shows per-session and cumulative tokens plus a conservative peak-price estimate.
 `./benchmark.sh --usage` reports retained evidence totals in uncached input, cached input,
 cached writes, output, reasoning, total tokens, and estimated off-peak/peak USD. DeepSeek Flash

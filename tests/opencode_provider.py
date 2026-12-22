@@ -25,7 +25,7 @@ type Call = tuple[str, dict[str, str]]
 type Respond = Callable[[object], list[Call]]
 
 
-def _chunks(calls: list[Call]) -> bytes:
+def _chunks(calls: list[Call], *, model: str = "scripted") -> bytes:
     deltas: list[dict[str, object]] = [{"role": "assistant", "content": "" if calls else "Done."}]
     for index, (name, arguments) in enumerate(calls):
         call = {
@@ -37,14 +37,23 @@ def _chunks(calls: list[Call]) -> bytes:
         deltas.append({"tool_calls": [call]})
     lines: list[str] = []
     for delta in [*deltas, {}]:
-        chunk = {
+        chunk: dict[str, object] = {
             "id": "chatcmpl-scripted",
             "object": "chat.completion.chunk",
-            "model": "scripted",
+            "model": model,
             "choices": [
                 {"index": 0, "delta": delta, "finish_reason": None if delta else "tool_calls" if calls else "stop"}
             ],
         }
+        if not delta:
+            chunk["usage"] = {
+                "completion_tokens": 20,
+                "completion_tokens_details": {"reasoning_tokens": 4},
+                "prompt_tokens": 11000,
+                "prompt_cache_hit_tokens": 4000,
+                "prompt_cache_miss_tokens": 7000,
+                "total_tokens": 11020,
+            }
         lines.append(f"data: {json.dumps(chunk)}\n\n")
     return ("".join(lines) + "data: [DONE]\n\n").encode()
 

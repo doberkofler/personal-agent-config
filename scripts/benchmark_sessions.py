@@ -34,8 +34,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
-from scripts import benchmark_history
+from scripts import benchmark_history, benchmark_profiles
 from scripts.benchmark_config import AGENT, BaselineError, Policy, load_policy
+from scripts.opencode_profile import ProfileError, profile_directory, selected_rules
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -48,6 +49,7 @@ DEFAULT_MODEL = "deepseek/deepseek-flash"
 VARIANTS = ("control", "reference", "candidate")
 REFERENCE_REVISION_FILE = "benchmarks/reference-revision.txt"
 MEASUREMENT_METHOD = "opencode-raw-slots-v1"
+PROFILE_METHOD = "opencode-raw-slots-profile-requests-v1"
 MAX_CONTEXT_STEPS = 200
 ALLOWED_ENV_PREFIXES = (
     "OPENAI_",
@@ -141,6 +143,7 @@ class Case:
     forbidden_edits: tuple[str, ...]
     checks: tuple[Check, ...]
     fixture: Path
+    profile_scopes: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -191,10 +194,12 @@ class Repetition:
     skill_ids: tuple[str, ...]
     failed_checks: tuple[str, ...]
     error: str | None
+    request_count: int | None = None
+    edit_requests: tuple[int, ...] | None = None
 
     def to_obj(self) -> JsonObject:
         """Serialize deterministically."""
-        return {
+        result: JsonObject = {
             "status": self.status,
             "passed": self.passed,
             "instruction_tokens": self.instruction_tokens,
@@ -212,6 +217,10 @@ class Repetition:
             "failed_checks": list(self.failed_checks),
             "error": self.error,
         }
+        if self.request_count is not None:
+            result["request_count"] = self.request_count
+            result["edit_requests"] = list(self.edit_requests) if self.edit_requests is not None else None
+        return result
 
 
 @dataclass(frozen=True)
@@ -714,7 +723,7 @@ def _reference_tree(root: Path, revision: str) -> Iterator[Path]:
         yield tree
 
 
-def current_inputs(root: Path, policy: Policy) -> dict[str, str]:
+def current_inputs(root: Path, policy: Policy, *, profiles: bool = False) -> dict[str, str]:
     """Compute digests for every input that invalidates live evidence when changed."""
     distribution_files: list[Path] = []
     for directory in ("docs", "commands", "skills"):
@@ -726,7 +735,7 @@ def current_inputs(root: Path, policy: Policy) -> dict[str, str]:
     if cases_dir.is_dir():
         case_files.extend(path for path in cases_dir.rglob("*") if path.is_file())
     scorer = root / "scripts" / "benchmark_sessions.py"
-    return {
+    inputs = {
         "reference_revision": reference_revision(root),
         "distribution": _path_digest(distribution_files, root),
         "installer": _sha256((root / "sync_ai_rules.py").read_bytes()),
@@ -734,6 +743,10 @@ def current_inputs(root: Path, policy: Policy) -> dict[str, str]:
         "scorer": _sha256(scorer.read_bytes()),
         "policy": policy.digest(),
     }
+    if profiles:
+        modules = ("benchmark_profiles.py", "opencode_profile.py", "rule_delivery.py")
+        inputs["profiles"] = _path_digest((root / "scripts" / name for name in modules), root)
+    return inputs
 
 
 def _settings_digest(model: str) -> str:
@@ -773,6 +786,9 @@ def _parse_repetition(value: object, name: str) -> Repetition:
         return None if raw_value is None else _integer(raw_value, f"{name}.{key}")
 
     passed = _optional_bool(obj.get("passed"), f"{name}.passed")
+    edits = obj.get("edit_requests")
+    if edits is not None and not isinstance(edits, list):
+        _fail(f"{name}.edit_requests must be a list or null")
     return Repetition(
         status=status,
         passed=passed,
@@ -790,6 +806,8 @@ def _parse_repetition(value: object, name: str) -> Repetition:
         skill_ids=_strings(obj.get("skill_ids", []), f"{name}.skill_ids"),
         failed_checks=_strings(obj.get("failed_checks", []), f"{name}.failed_checks"),
         error=_optional_string(obj.get("error"), f"{name}.error"),
+        request_count=reading("request_count"),
+        edit_requests=None if edits is None else tuple(_integer(i, f"{name}.edit_requests") for i in edits),
     )
 
 
@@ -1456,27 +1474,41 @@ def _run_session(
     timeout: int,
     repetition_number: int,
 ) -> Repetition:
-    with _temporary_directory() as base:
+    with _temporary_directory() as base, contextlib.ExitStack() as stack:
         home = base / "home"
         project = base / "project"
         home.mkdir()
         _prepare_project(case, project)
         _write_disable_update(home)
-        _install_local_auth(home, model)
+        if case.profile_scopes is None:
+            _install_local_auth(home, model)
         if variant != "control":
             _install_distribution(home, root)
-        instructions = home / ".config/opencode/AGENTS.md"
-        installed = instructions.read_text(encoding="utf-8").strip() if variant != "control" else ""
         before = _project_snapshot(project)
 
         password = secrets.token_urlsafe(24)
         env = _command_env(
             home,
+            include_provider_env=case.profile_scopes is None,
             extra={
                 "OPENCODE_SERVER_PASSWORD": password,
                 "TMPDIR": str(base / "tmp"),
             },
         )
+        config = home / ".config/opencode"
+        audit = None
+        if case.profile_scopes is not None:
+            documents = {p.name: p.read_text(encoding="utf-8") for p in sorted((root / "docs").glob("*.md"))}
+            expected = {"control": (), "reference": tuple(documents), "candidate": case.expected_rules}[variant]
+            audit = benchmark_profiles.Delivery(
+                documents, expected, lambda: _project_snapshot(project), before, case.allowed_changes
+            )
+            env.update(stack.enter_context(benchmark_profiles.observe_requests(home, model, audit)))
+            if variant == "candidate":
+                config = stack.enter_context(profile_directory(config, case.profile_scopes))
+                env["OPENCODE_CONFIG_DIR"] = str(config)
+        instructions = config / "AGENTS.md"
+        installed = instructions.read_text(encoding="utf-8").strip() if variant != "control" else ""
         (base / "tmp").mkdir()
         port = _free_port()
         log_path = base / "server.log"
@@ -1524,6 +1556,8 @@ def _run_session(
                     partial = _parse_run_events((exc.stdout or b"").decode(errors="replace"))
                     return _incomplete(repetition_number, "model session timed out", partial.usage)
                 events = _parse_run_events(result.stdout)
+                if audit and audit.error and (result.returncode or not events.finishes):
+                    return _incomplete(repetition_number, audit.error, events.usage)
                 if result.returncode != 0:
                     return _incomplete(repetition_number, f"opencode run exited {result.returncode}", events.usage)
                 session_id = events.session_id
@@ -1567,6 +1601,12 @@ def _run_session(
                             and len(startup.texts) == 1
                             and startup.texts[0].strip() == f"Instructions from: {instructions}\n{installed}"
                         )
+                    if audit:
+                        if reason := audit.incomplete(len(steps), after):
+                            _fail(reason)
+                        if audit.failures:
+                            missing_rules = (*missing_rules, *sorted(audit.failures))
+                            rules_observed = False
                 except LiveError as exc:
                     return replace(
                         _incomplete(repetition_number, str(exc), session_tokens),
@@ -1591,6 +1631,8 @@ def _run_session(
                     skill_ids=skill_ids,
                     failed_checks=failed_checks,
                     error=None,
+                    request_count=audit.requests if audit else None,
+                    edit_requests=tuple(audit.edits) if audit else None,
                 )
             finally:
                 _stop_process(process)
@@ -1708,7 +1750,18 @@ class _Progress:
         print(f"    {label}: {outcome} in {elapsed:.1f}s{usage} | ETA {self._eta()}", file=sys.stderr, flush=True)
 
 
-def _measured(record: Repetition) -> bool:
+def _measured(record: Repetition, *, profiles: bool = False) -> bool:
+    if profiles:
+        count, edits = record.request_count, record.edit_requests
+        if (
+            count is None
+            or not 1 <= count <= MAX_CONTEXT_STEPS
+            or edits is None
+            or (record.passed and not edits)
+            or tuple(sorted(set(edits))) != edits
+            or any(not 1 <= index < count for index in edits)
+        ):
+            return False
     usage = record.session_tokens
     return (
         record.status == "complete"
@@ -1749,7 +1802,8 @@ def _previous_repetition(
     if repetitions is None or index >= len(repetitions):
         return None
     record = repetitions[index]
-    return record if _measured(record) and not _guidance_failed(record, variant) else None
+    measured = _measured(record, profiles=previous.environment.measurement_method == PROFILE_METHOD)
+    return record if measured and not _guidance_failed(record, variant) else None
 
 
 def run_evidence(
@@ -1770,12 +1824,21 @@ def run_evidence(
     budget: _TokenBudget | None = None,
     previous: Evidence | None = None,
     on_update: Callable[[Evidence], None] | None = None,
+    profiles: bool = False,
 ) -> Evidence:
     """Run control, reference and candidate sessions, reusing complete repetitions."""
     if not model.strip():
         _fail("a model identifier is required for live sessions")
     version = _version(executable)
     cases = load_cases(cases_dir or root / "benchmarks" / "cases", policy)
+    if profiles:
+        scopes = benchmark_profiles.CASE_SCOPES
+        if root.resolve() != ROOT or cases_dir is not None or {case.case_id for case in cases} != scopes.keys():
+            _fail("profile measurements require the complete local fixture and scope inventory")
+        cases = tuple(replace(case, profile_scopes=scopes[case.case_id]) for case in cases)
+        for case in cases:
+            if selected_rules(scopes[case.case_id]) != case.expected_rules:
+                _fail(f"{case.case_id}: profile does not match the independently expected rules")
     selected = set(case_ids) if case_ids is not None else {case.case_id for case in cases}
     missing_cases = selected - {case.case_id for case in cases}
     if missing_cases:
@@ -1783,11 +1846,12 @@ def run_evidence(
     count = policy.live.repetitions if repetitions is None else repetitions
     if count < 1:
         _fail("repetitions must be at least 1")
-    inputs = current_inputs(root, policy)
+    inputs = current_inputs(root, policy, profiles=profiles)
     environment = Environment(
         opencode_version=version,
         model=model,
         settings_digest=_settings_digest(model),
+        measurement_method=PROFILE_METHOD if profiles else MEASUREMENT_METHOD,
     )
     if previous is not None and (
         previous.environment != environment
@@ -1845,7 +1909,7 @@ def run_evidence(
                             progress.finish(label, time.monotonic() - session_started, record)
                     per_variant[variant].append(record)
                     results[case.case_id] = {name: tuple(items) for name, items in per_variant.items()}
-                    if not _measured(record):
+                    if not _measured(record, profiles=profiles):
                         missing.append(f"{case.case_id}.{variant}:{record.error}")
                     if on_update is not None and prior is None:
                         on_update(
@@ -1859,7 +1923,9 @@ def run_evidence(
                                 missing=tuple(missing),
                             )
                         )
-    if inputs != current_inputs(root, policy):
+                    if profiles and record.session_tokens is None and not budget.exhausted():
+                        _fail(f"stopping profile run without usage: {record.error}")
+    if inputs != current_inputs(root, policy, profiles=profiles):
         missing.append("benchmark inputs changed during collection")
     status = "incomplete" if missing else "complete"
     return Evidence(
@@ -1933,7 +1999,8 @@ def evaluate_evidence(
         missing.extend(evidence.missing or ("live evidence is incomplete",))
     if evidence.repetitions != policy.live.repetitions:
         missing.append("evidence repetition count differs from policy")
-    if evidence.environment.measurement_method != MEASUREMENT_METHOD:
+    profiles = "profiles" in evidence.inputs
+    if evidence.environment.measurement_method != (PROFILE_METHOD if profiles else MEASUREMENT_METHOD):
         missing.append("incompatible measurement method")
     selected = tuple(case_ids) if case_ids is not None else policy.live.required_cases
     startup_guidance_bad = False
@@ -1965,7 +2032,7 @@ def evaluate_evidence(
                 continue
             variants[variant] = _variant_summary(reps)
             for index, rep in enumerate(reps, start=1):
-                if not _measured(rep):
+                if not _measured(rep, profiles=profiles):
                     missing.append(f"{case_id}.{variant}[{index}]: incomplete measurements or outcome")
                     case_missing = True
                     variants[variant]["status"] = "incomplete"
@@ -2450,6 +2517,36 @@ def _evaluate_command(args: argparse.Namespace) -> int:
     return 0 if evaluation.status == "pass" else 1
 
 
+def _profiles_command(args: argparse.Namespace) -> int:
+    """Run one experimental batch. Never retry flagged cases or produce a release decision."""
+    policy = load_policy(DEFAULT_POLICY)
+    executable = _resolve_executable(args.opencode)
+    args.run_id = _unique_local_run_id(args)
+    directory = Path(".baseline/profiles") / args.run_id
+    directory.mkdir(parents=True, exist_ok=False)
+    path = directory / "evidence.json"
+    print(f"Profile evidence: {path}", flush=True)
+    started = _now()
+    evidence = run_evidence(
+        ROOT,
+        policy,
+        executable=executable,
+        model=args.model,
+        run=_run_metadata(args, started, started),
+        profiles=True,
+        show_progress=True,
+        budget_usd=args.budget_usd,
+        daily_budget_usd=args.daily_budget_usd,
+        ledger_path=Path(".baseline/usage-ledger.json"),
+        on_update=lambda partial: _write_json(path, partial.to_obj()),
+    )
+    _write_json(path, evidence.to_obj())
+    evaluation = evaluate_evidence(evidence, policy)
+    _write_json(directory / "evaluation.json", evaluation.to_obj())
+    print(f"Experimental profile evaluation: {evaluation.status}")
+    return 0 if evaluation.status == "pass" else 1
+
+
 def _usage_rows(paths: Iterable[Path]) -> list[UsageRow]:
     rows: list[UsageRow] = []
     seen_paths: set[Path] = set()
@@ -2505,6 +2602,7 @@ def _usage_command(args: argparse.Namespace) -> int:
             Path(".baseline") / LOCAL_HISTORY_NAME,
             Path(".baseline/live"),
             Path(".baseline/quick"),
+            Path(".baseline/profiles"),
         ]
     )
     total = {
@@ -2653,6 +2751,16 @@ def _parser() -> argparse.ArgumentParser:
     suite.add_argument("--resume", action="store_true", help="reuse complete sessions from matching evidence")
     suite.set_defaults(handler=_suite)
 
+    profiles = subparsers.add_parser("profiles", help="measure selective candidates once without a release decision")
+    profiles.add_argument("--model", default=DEFAULT_MODEL)
+    profiles.add_argument("--opencode")
+    profiles.add_argument("--revision", default="unknown")
+    profiles.add_argument("--budget-usd", type=float, default=1.0)
+    profiles.add_argument("--daily-budget-usd", type=float, default=2.0)
+    profiles.set_defaults(
+        handler=_profiles_command, workflow="local", run_id="local", run_attempt="1", run_url="", trigger="profiles"
+    )
+
     usage = subparsers.add_parser("usage", help="report tokens and estimated cost from evidence files")
     usage.add_argument("--path", action="append", dest="paths", type=Path)
     usage.add_argument("--json", action="store_true")
@@ -2772,7 +2880,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         return int(args.handler(args))
-    except (LiveError, BaselineError) as exc:
+    except (LiveError, BaselineError, ProfileError) as exc:
         print(f"live baseline error: {exc}", file=sys.stderr)
         return 1
 

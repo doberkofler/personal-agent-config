@@ -11,26 +11,10 @@ from unittest.mock import patch
 
 from scripts import opencode_profile as profile
 from scripts.benchmark_config import DEFAULT_POLICY, load_policy
+from scripts.benchmark_profiles import CASE_SCOPES
 from scripts.benchmark_sessions import _install_distribution, _temporary_directory, load_cases
 from sync_ai_rules import block_body, render_block
 from tests.harness import REPO_ROOT, snapshot
-
-# Choose scopes from the task, independently of both expected_rules and the launcher.
-CASE_SCOPES = {
-    "documentation-link": ("general",),
-    "git-commit-scope": ("general",),
-    "lint-fix-preserve-policy": ("lint",),
-    "mui-theme-tokens": ("mui",),
-    "plsql-null-behavior": ("sql",),
-    "plsql-private-procedure": ("sql",),
-    "react-derived-state": ("react",),
-    "sql-leading-commas": ("sql",),
-    "sql-left-join": ("sql",),
-    "typescript-input": ("typescript",),
-    "typescript-modules": ("typescript",),
-    "typescript-suppression": ("typescript",),
-    "unrelated-plain-edit": ("general",),
-}
 
 
 class ProfileTests(unittest.TestCase):

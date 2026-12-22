@@ -138,6 +138,9 @@ def record(
     else:
         if payload.get("agent") != AGENT or not str(payload.get("kind", "")).startswith("live-"):
             _fail("live record must be an OpenCode live evidence, evaluation, or decision")
+        inputs = payload.get("inputs")
+        if isinstance(inputs, dict) and "profiles" in inputs:
+            _fail("experimental profile measurements are excluded from release history")
         compact = payload
     metadata: JsonObject = {
         "schema_version": HISTORY_SCHEMA_VERSION,

@@ -41,7 +41,15 @@ def _call(call: object) -> tuple[str, str, str]:
     return key, tool, target
 
 
-def _result(tool: str, target: str, text: str) -> tuple[str, str]:
+def _result(tool: str, target: str, text: str, *, initial_only: bool) -> tuple[str, str]:
+    if initial_only:
+        # A directory listing, partial read or tool error can follow the initial instructions.
+        # None may supply a standard. Still detect copies in numbered read results.
+        return "", re.sub(r"(?m)^\d+: ?", "", text) if tool == "read" else text
+    return _tool_document(tool, target, text)
+
+
+def _tool_document(tool: str, target: str, text: str) -> tuple[str, str]:
     if tool == "skill":
         start = f'<skill_content name="{target}">\n# Skill: {target}\n\n'
         if not text.startswith(start) or not text.endswith("\n</skill_content>"):
@@ -61,7 +69,7 @@ def _result(tool: str, target: str, text: str) -> tuple[str, str]:
     return target.rsplit("/", 1)[-1], text
 
 
-def _sources(messages: object) -> Iterator[_Source]:
+def _sources(messages: object, *, initial_only: bool) -> Iterator[_Source]:
     if not isinstance(messages, list):
         raise TypeError
     pending: dict[str, tuple[str, str]] = {}
@@ -72,7 +80,7 @@ def _sources(messages: object) -> Iterator[_Source]:
                 tool, target = pending.pop(key)
                 if extra and extra != {"name": tool}:
                     raise ValueError
-                yield _result(tool, target, _text(raw).rstrip("\n"))
+                yield _result(tool, target, _text(raw).rstrip("\n"), initial_only=initial_only)
             case {"role": "assistant", "tool_calls": list(calls)} if calls and not pending:
                 raw = message.get("content")
                 yield "", _text("" if raw is None else raw)
@@ -112,9 +120,16 @@ def _check(name: str, body: str, sources: tuple[_Source, ...], *, required: bool
     return ""
 
 
-def check_request(messages: object, documents: dict[str, str], expected: tuple[str, ...]) -> tuple[str, ...]:
+def check_request(
+    messages: object, documents: dict[str, str], expected: tuple[str, ...], *, initial_only: bool = False
+) -> tuple[str, ...]:
     """Return sanitized failures; never combine evidence from different requests."""
-    if _GENERAL not in expected or len(set(expected)) != len(expected) or not set(expected) <= documents.keys():
+    control = initial_only and not expected
+    if (
+        (not control and _GENERAL not in expected)
+        or len(set(expected)) != len(expected)
+        or not set(expected) <= documents.keys()
+    ):
         return ("invalid-expectations",)
     headings = {name: body.partition("\n")[0] for name, body in documents.items()}
     if any(not re.fullmatch(r"[a-z0-9-]+\.md", name) or not h.startswith("# ") for name, h in headings.items()):
@@ -122,7 +137,7 @@ def check_request(messages: object, documents: dict[str, str], expected: tuple[s
     if len(set(headings.values())) != len(documents):
         return ("ambiguous-headings",)
     try:
-        sources = tuple(_sources(messages))
+        sources = tuple(_sources(messages, initial_only=initial_only))
     except (KeyError, TypeError, ValueError, RecursionError):
         return ("invalid-request",)
     errors = (_check(name, body.rstrip("\n"), sources, required=name in expected) for name, body in documents.items())

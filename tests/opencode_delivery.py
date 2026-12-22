@@ -7,23 +7,32 @@ tests the evidence checker without requiring a local OpenCode installation.
 from __future__ import annotations
 
 import json
+import os
 import unittest
 from typing import TYPE_CHECKING, override
+from unittest.mock import patch as mock_patch
 
+from scripts.benchmark_config import DEFAULT_POLICY, load_policy
+from scripts.benchmark_profiles import CASE_SCOPES
 from scripts.benchmark_sessions import (
+    DEFAULT_MODEL,
+    TokenTotals,
     _install_distribution,
     _prepare_project,
     _project_snapshot,
     _temporary_directory,
     load_cases,
+    run_evidence,
 )
 from scripts.rule_delivery import check_request
 from sync_ai_rules import render_block
 from tests.harness import REPO_ROOT
-from tests.opencode_provider import run_script
-from tests.test_opencode_profile import CASE_SCOPES
+from tests.opencode_provider import _chunks, run_script
+from tests.test_benchmark_sessions import _run_metadata
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from tests.opencode_provider import Call
 
 GENERAL = "general-guidelines.md"
@@ -170,6 +179,53 @@ class DeliveryTests(unittest.TestCase):
         self.assertTrue(self.rules.read_text(encoding="utf-8") == original)
         self.assertEqual(self._probe(tuple(self.documents), ([SHELL], "query.sql")), [()])
         self.assertTrue(self.system.partition("Instructions from: ")[0] == prefix, "built-in prompt or catalog changed")
+
+    def test_profile_benchmark_with_scripted_deepseek(self) -> None:
+        """Check the real provider adapter, wire audit and OpenCode usage API without inference."""
+        calls: list[list[Call]] = [
+            [("read", {"path": "README.md"})],
+            [("edit", {"path": "README.md", "oldString": "docs/guide.md", "newString": "docs/reference.md"})],
+            [],
+        ]
+        requests: list[str] = []
+
+        def respond(body: bytes, credential: str) -> Iterator[bytes]:
+            if credential != "offline":
+                raise ValueError
+            payload = json.loads(body)
+            step = len(requests) % len(calls)
+            requests.append(payload["model"])
+            yield _chunks(calls[step], model=payload["model"])
+
+        with (
+            mock_patch.dict(os.environ, {"DEEPSEEK_API_KEY": "offline"}),
+            mock_patch("scripts.benchmark_profiles._forward", respond),
+        ):
+            result = run_evidence(
+                REPO_ROOT,
+                load_policy(DEFAULT_POLICY),
+                executable="opencode",
+                model=DEFAULT_MODEL,
+                run=_run_metadata(),
+                repetitions=1,
+                case_ids=["documentation-link"],
+                profiles=True,
+                timeout=30,
+            )
+        self.assertEqual(result.status, "complete", result.missing)
+        self.assertEqual(requests, ["deepseek-flash"] * 9)
+        variants = result.cases["documentation-link"]
+        for variant, (record,) in variants.items():
+            with self.subTest(variant=variant):
+                self.assertTrue(record.passed)
+                self.assertTrue(record.rules_observed, record.missing_rules)
+                self.assertEqual(record.global_guidelines_copies, int(variant != "control"))
+                self.assertEqual(record.edit_requests, (2,))
+                self.assertEqual(record.request_count, 3)
+                self.assertEqual(record.first_request_tokens, 11000)
+                self.assertEqual(record.session_tokens, TokenTotals(21000, 48, 12, 12000, 0, "context_usage_steps"))
+        self.assertEqual(0, variants["control"][0].instruction_tokens)
+        self.assertLess(variants["candidate"][0].startup_tokens or 0, variants["reference"][0].startup_tokens or 0)
 
     def test_inherited_duplicate_detected(self) -> None:
         """An independent project instruction can add another copy to a session."""
