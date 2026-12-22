@@ -1604,7 +1604,12 @@ def run_evidence(
         settings_digest=_settings_digest(model),
     )
     if previous is not None and (
-        previous.environment != environment or previous.inputs != inputs or previous.repetitions != count
+        previous.environment != environment
+        or previous.inputs != inputs
+        or previous.repetitions != count
+        or not _is_fresh_timestamp(
+            previous.run.completed_at, "previous.run.completed_at", policy.live.release_max_age_days
+        )
     ):
         previous = None
     if budget is None:
@@ -1888,12 +1893,14 @@ def confirm(
         )
     confirmed = tuple(sorted(case for case in initial.flagged if case in retry.flagged))
     cleared = tuple(sorted(case for case in initial.flagged if case not in retry.flagged and case not in retry.missing))
-    retry_incomplete = any(marker.startswith(case) for case in initial.flagged for marker in retry.missing)
+    retry_incomplete = bool(retry.missing) or retry.status == "incomplete"
     if retry.status == "fail":
-        confirmed = tuple(sorted({*confirmed, *retry.flagged}))
+        confirmed = tuple(sorted({*confirmed, *retry.flagged, *initial.flagged}))
+    if retry.status in ("fail", "incomplete"):
+        cleared = ()
     if confirmed:
         status = "fail"
-    elif retry_incomplete or (retry.status == "incomplete" and not cleared):
+    elif retry_incomplete:
         status = "incomplete"
     else:
         status = "pass"
@@ -1902,7 +1909,11 @@ def confirm(
         for item in (*initial.violations, *retry.violations)
         if str(item.get("target", "")).split(".")[-1] in {*confirmed, *initial.flagged}
     )
-    missing = tuple(marker for marker in retry.missing if any(marker.startswith(case) for case in initial.flagged))
+    missing = (
+        retry.missing
+        if status == "incomplete"
+        else tuple(marker for marker in retry.missing if any(marker.startswith(case) for case in initial.flagged))
+    )
     return Decision(
         status=status,
         completed_at=completed_at or retry_evidence.run.completed_at,
@@ -1929,6 +1940,15 @@ def _run_metadata(args: argparse.Namespace, started: str, completed: str) -> Run
         started_at=started,
         completed_at=completed,
     )
+
+
+def _is_fresh_timestamp(value: object, name: str, max_age_days: int) -> bool:
+    try:
+        completed = _parse_timestamp(value, name)
+    except LiveError:
+        return False
+    now = datetime.now(UTC)
+    return not (completed > now + timedelta(days=1) or now - completed > timedelta(days=max_age_days))
 
 
 def _matching_decision(
@@ -1959,12 +1979,7 @@ def _matching_decision(
     stored_inputs = obj.get("inputs")
     if not isinstance(stored_inputs, dict) or {str(k): v for k, v in stored_inputs.items()} != inputs:
         return None
-    try:
-        completed = _parse_timestamp(obj.get("completed_at"), f"{path}.completed_at")
-    except LiveError:
-        return None
-    now = datetime.now(UTC)
-    if completed > now + timedelta(days=1) or now - completed > timedelta(days=max_age_days):
+    if not _is_fresh_timestamp(obj.get("completed_at"), f"{path}.completed_at", max_age_days):
         return None
     status = obj.get("status")
     return status if isinstance(status, str) else None
@@ -2007,6 +2022,7 @@ def _load_previous(
     environment: Environment,
     inputs: dict[str, str],
     repetitions: int,
+    max_age_days: int,
 ) -> Evidence | None:
     if not path.is_file():
         return None
@@ -2015,6 +2031,8 @@ def _load_previous(
     except LiveError:
         return None
     if evidence.environment != environment or evidence.inputs != inputs or evidence.repetitions != repetitions:
+        return None
+    if not _is_fresh_timestamp(evidence.run.completed_at, f"{path}.completed_at", max_age_days):
         return None
     return evidence
 
@@ -2120,12 +2138,14 @@ def _suite(args: argparse.Namespace) -> int:
             environment=environment,
             inputs=inputs,
             repetitions=policy.live.repetitions,
+            max_age_days=policy.live.release_max_age_days,
         )
         prior_retry = _load_previous(
             output_dir / "retry-evidence.json",
             environment=environment,
             inputs=inputs,
             repetitions=policy.live.repetitions,
+            max_age_days=policy.live.release_max_age_days,
         )
     if prior_initial is None:
         for name in (
@@ -2344,7 +2364,7 @@ def _verify_release(args: argparse.Namespace) -> int:
     root = args.root
     policy = load_policy(args.policy or root / "benchmarks" / "policy.json")
     inputs = current_inputs(root, policy)
-    expected_model = args.model.strip() if isinstance(args.model, str) else None
+    expected_model = args.model.strip() if isinstance(args.model, str) and args.model.strip() else DEFAULT_MODEL
     now = _parse_timestamp(args.now, "--now") if args.now else datetime.now(UTC)
     history = args.history_dir
     if not history.is_dir():
@@ -2371,7 +2391,7 @@ def _verify_release(args: argparse.Namespace) -> int:
         model = env.get("model")
         if not isinstance(model, str) or not model.strip():
             continue
-        if expected_model and model != expected_model:
+        if model != expected_model:
             continue
         stored_inputs = obj.get("inputs")
         if not isinstance(stored_inputs, dict) or {str(k): v for k, v in stored_inputs.items()} != inputs:
@@ -2440,7 +2460,11 @@ def _parser() -> argparse.ArgumentParser:
     verify.add_argument("--root", type=Path, default=ROOT)
     verify.add_argument("--policy", type=Path)
     verify.add_argument("--history-dir", type=Path, required=True)
-    verify.add_argument("--model", help="require evidence measured with this model identifier")
+    verify.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help="require evidence measured with this model identifier",
+    )
     verify.add_argument("--now")
     verify.set_defaults(handler=_verify_release)
 
@@ -2479,6 +2503,9 @@ def _run_command(args: argparse.Namespace) -> int:
             previous.environment == environment
             and previous.inputs == current_inputs(root, policy)
             and previous.repetitions == count
+            and _is_fresh_timestamp(
+                previous.run.completed_at, "previous.run.completed_at", policy.live.release_max_age_days
+            )
             and previous.status == "complete"
             and all(
                 case_id in previous.cases

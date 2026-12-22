@@ -569,6 +569,31 @@ class FakeOpencodeTests(unittest.TestCase):
             )
         self.assertEqual(["control", "reference", "candidate"], mismatch_calls)
         self.assertEqual("complete", fresh.status)
+        mismatch_calls.clear()
+        stale = replace(
+            resumed,
+            run=replace(
+                resumed.run,
+                started_at="2020-01-01T00:00:00+00:00",
+                completed_at="2020-01-01T00:05:00+00:00",
+            ),
+        )
+        with (
+            self._env(),
+            patch.object(benchmark_sessions, "_run_session", side_effect=mismatch_session),
+        ):
+            refreshed = benchmark_sessions.run_evidence(
+                REPO_ROOT,
+                self.policy,
+                executable=str(self.executable),
+                model="test/model",
+                run=_run_metadata(),
+                repetitions=1,
+                cases_dir=self.cases,
+                previous=stale,
+            )
+        self.assertEqual(["control", "reference", "candidate"], mismatch_calls)
+        self.assertEqual("complete", refreshed.status)
 
     def test_run_evidence_marks_failures_and_missing_telemetry_incomplete(self) -> None:
         with self._env(OPENCODE_FAKE_RUN_FAIL="1"):
@@ -713,6 +738,30 @@ class EvaluationTests(unittest.TestCase):
         )
         self.assertEqual("fail", confirmed.status)
         self.assertEqual(("probe",), confirmed.confirmed_cases)
+        guidance_retry = benchmark_sessions.evaluate_evidence(_evidence(copies=2), self.policy)
+        guidance_decision = benchmark_sessions.confirm(
+            initial,
+            _evidence(candidate_startup=5000, candidate_passed=False),
+            guidance_retry,
+            _evidence(copies=2),
+        )
+        self.assertEqual("fail", guidance_decision.status)
+        self.assertEqual(("probe",), guidance_decision.confirmed_cases)
+        self.assertEqual((), guidance_decision.cleared_cases)
+        changed_retry = benchmark_sessions.evaluate_evidence(
+            _evidence(status="incomplete", missing=("benchmark inputs changed during collection",)),
+            self.policy,
+            case_ids=initial.flagged,
+        )
+        changed_decision = benchmark_sessions.confirm(
+            initial,
+            _evidence(candidate_startup=5000, candidate_passed=False),
+            changed_retry,
+            _evidence(status="incomplete", missing=("benchmark inputs changed during collection",)),
+        )
+        self.assertEqual("incomplete", changed_decision.status)
+        self.assertEqual((), changed_decision.cleared_cases)
+        self.assertIn("benchmark inputs changed during collection", changed_decision.missing)
         missing_retry = benchmark_sessions.confirm(
             initial, _evidence(candidate_startup=5000, candidate_passed=False), None, None
         )
@@ -891,8 +940,36 @@ class EvaluationTests(unittest.TestCase):
                         str(REPO_ROOT / "benchmarks" / "policy.json"),
                         "--history-dir",
                         str(history),
-                        "--model",
-                        benchmark_sessions.DEFAULT_MODEL,
+                        "--now",
+                        "2026-12-22T10:00:00+00:00",
+                    ]
+                ),
+            )
+        other_history = tmp / "other-history"
+        wrong_model = Decision(
+            status="pass",
+            completed_at="2026-12-20T10:00:00+00:00",
+            environment=replace(environment, model="other/model"),
+            inputs=inputs,
+            flagged_cases=(),
+            confirmed_cases=(),
+            cleared_cases=(),
+            violations=(),
+            missing=(),
+        ).to_obj()
+        _write_json(other_history / "wrong.json", wrong_model)
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                10,
+                benchmark_sessions.main(
+                    [
+                        "verify-release",
+                        "--root",
+                        str(REPO_ROOT),
+                        "--policy",
+                        str(REPO_ROOT / "benchmarks" / "policy.json"),
+                        "--history-dir",
+                        str(other_history),
                         "--now",
                         "2026-12-22T10:00:00+00:00",
                     ]
