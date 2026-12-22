@@ -304,6 +304,8 @@ previous manifest and inside the selected scope, so unrelated and locally added 
 survive installation, update, and removal. The first run after an upgrade migrates the
 previous `installed` and `managed-skills` files: paths the old installer managed are
 adopted with their current content as the baseline, then refreshed.
+For a listed legacy skill, adoption covers only files in its current distribution payload.
+Direct uninstall of a legacy installation without a manifest stops before making changes.
 
 Every run is planned before it mutates anything:
 
@@ -317,29 +319,30 @@ Every run is planned before it mutates anything:
 - if any mutation fails, the whole run is rolled back and the backup is discarded;
 - `--uninstall` removes only manifest-owned, unmodified content and preserves content
   outside the managed block; locally modified managed files are kept unless `--force`
-  is given;
+  is given. Shared skills remain until the last installed consumer is removed;
 - `--restore [BACKUP]` restores an installer-created backup (default: latest).
 
-`--check` reports two independent statuses:
+`--check` reports three statuses:
 
 - **repository** compares the revision recorded in the manifest with the fetched
   upstream revision (`up to date`, `update available`, or `unknown`). This status is
   informational and does not affect the exit code, because a verified release archive
   has no git metadata to compare;
-- **integrity** compares every managed path against its recorded SHA-256 and the
-  current source, and lists, separately, `modified` (content changed), `missing`
-  (deleted, or rules block markers gone), `unexpected` (an unmanaged file where the
-  source wants one), and `obsolete` (managed paths the source no longer distributes)
-  artifacts.
+- **integrity** checks installed files and managed blocks against their recorded SHA-256
+  and reports `modified`, `missing`, and `unexpected` (unmanaged collisions);
+- **synchronization** compares recorded hashes with the current source, including
+  uncommitted changes. It reports `new`, `outdated`, and `obsolete` paths.
+  The manifest's rules blocks identify which agents should receive new files.
 
-The exit code is nonzero for integrity drift or when the required integrity check is
-unavailable: an unreadable or absent manifest or a legacy-only install.
+The exit code is nonzero for integrity drift, pending synchronization, or an
+unreadable or absent manifest, including a legacy-only install.
 
 The check never mutates installed content.
 
 The script uses user-level directories, symlinks no content, and requires no
-administrator rights. It also removes only legacy paths that earlier versions of this
-repository managed.
+administrator rights. Sync and uninstall leave the former `~/.pi/agent/skills/`,
+`~/.config/opencode/docs/`, and `~/.claude/rules/` directories untouched.
+Their names and contents alone cannot prove ownership.
 
 ### Release artifacts and trust model
 
@@ -376,6 +379,6 @@ distribution target.
 After changing `docs/`, `commands/`, `skills/`, or distribution behavior:
 
 1. Run `python3 sync_ai_rules.py`.
-2. Run `python3 sync_ai_rules.py --check` and require `integrity` status `ok`; the
+2. Run `python3 sync_ai_rules.py --check` and require `integrity` and `synchronization` status `ok`; the
    `repository` status is informational.
 3. Resolve every validation or size warning, or report the unresolved blocker.

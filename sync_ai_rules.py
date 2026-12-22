@@ -59,12 +59,9 @@ Usage:
     python3 sync_ai_rules.py --restore       # restore the most recent backup
     python3 sync_ai_rules.py --check         # report revision and content drift
 
-``--check`` reports the repository-update status (installed revision vs fetched
-upstream) and the installation-integrity status separately. Integrity compares
-every managed path against its recorded SHA-256 and lists modified, missing,
-unexpected, and obsolete artifacts. It exits nonzero for content drift or when the
-required integrity check (the manifest) cannot be evaluated; repository currency
-is informational.
+``--check`` reports upstream revision, installation integrity (disk vs manifest),
+and synchronization (manifest vs local source). It exits nonzero on drift or
+when the manifest is unavailable. Repository currency is informational.
 
 Network access is required to clone/pull. Offline runs reuse the local copy.
 """
@@ -141,15 +138,6 @@ AGENT_SKILL_TARGETS = {
     "pi": HOME / ".agents" / "skills",
     "claude": HOME / ".claude" / "skills",
 }
-
-# Legacy directories earlier versions of this installer created. Each is gated
-# by the agent it belonged to. OpenCode's native skills directory is user-owned
-# and is never removed.
-OBSOLETE_DIRS = (
-    ("pi", HOME / ".pi" / "agent" / "skills"),
-    ("opencode", HOME / ".config" / "opencode" / "docs"),
-    ("claude", HOME / ".claude" / "rules"),
-)
 
 CODEX_DEFAULT_MAX_BYTES = 32768
 CODEX_RECOMMENDED_MAX_BYTES = 65536
@@ -317,6 +305,15 @@ class Manifest:
     files: dict[str, dict[str, str]] = field(default_factory=dict)
     blocks: dict[str, dict[str, str]] = field(default_factory=dict)
 
+    @property
+    def installed_agents(self) -> tuple[str, ...]:
+        """A rules block records each installation, even without commands or skills."""
+        return tuple(
+            agent
+            for agent in ALL_AGENTS
+            if rel_to_home(TARGETS[agent]["rules"]) in self.blocks
+        )
+
     def to_json(self) -> str:
         payload = {
             "version": self.version,
@@ -380,12 +377,14 @@ def migrate_legacy_manifest(repo: Path, sha: str) -> Manifest:
             if first_line and first_line[0].startswith(LEGACY_MARKER_PREFIX):
                 manifest.blocks[rel_to_home(dest)] = {"sha256": ""}
 
-    for dest in set(AGENT_SKILL_TARGETS.values()):
-        for name in read_legacy_managed_skill_names():
-            directory = dest / name
-            if not directory.is_dir():
-                continue
-            for path in sorted(directory.rglob("*")):
+    # Legacy state names whole skills. Extra files inside them may be personal.
+    legacy_skills = read_legacy_managed_skill_names()
+    for skill in skill_dirs(repo):
+        if skill.name not in legacy_skills:
+            continue
+        for relative in skill_payload(skill):
+            for dest in selected_skill_targets(ALL_AGENTS):
+                path = dest / skill.name / relative
                 if path.is_file():
                     manifest.files[rel_to_home(path)] = {
                         "sha256": sha256_file(path),
@@ -441,7 +440,7 @@ def remove_legacy_state() -> None:
 @dataclass
 class Action:
     op: str  # create | update | remove
-    kind: str  # rules | command | skill | obsolete
+    kind: str  # rules | command | skill
     relative: str
     data: bytes | None = None
     note: str = ""
@@ -745,24 +744,6 @@ def plan_rules(
 
         plan.block_hashes[key] = body_hash
 
-    return plan
-
-
-def plan_obsolete(repo: Path, agents: tuple[str, ...]) -> Plan:
-    """Plan removal of legacy directories created by older installer versions."""
-    plan = Plan()
-    managed_docs = {path.name for path in doc_files(repo)}
-    for agent, directory in OBSOLETE_DIRS:
-        if agent not in agents or not directory.is_dir():
-            continue
-        for path in sorted(directory.rglob("*")):
-            if path.is_file():
-                if directory.name in ("docs", "rules"):
-                    if path.name not in managed_docs and path.name != ".DS_Store":
-                        continue
-                plan.actions.append(
-                    Action("remove", "obsolete", rel_to_home(path), None, "legacy path")
-                )
     return plan
 
 
@@ -1101,9 +1082,6 @@ def sync_prune_roots(
 ) -> list[tuple[Path, bool]]:
     roots = [(TARGETS[agent]["commands"], False) for agent in agents]
     roots.extend((target, False) for target in skill_targets)
-    roots.extend(
-        (directory, True) for agent, directory in OBSOLETE_DIRS if agent in agents
-    )
     return roots
 
 
@@ -1119,7 +1097,6 @@ def do_sync(force: bool, agents: tuple[str, ...], dry_run: bool) -> int:
             plan_rules(repo, manifest, agents, force),
             plan_commands(repo, manifest, agents, force),
             plan_skills(repo, manifest, skill_targets, force),
-            plan_obsolete(repo, agents),
         ]
     )
 
@@ -1165,11 +1142,12 @@ def do_sync(force: bool, agents: tuple[str, ...], dry_run: bool) -> int:
 
 
 def plan_uninstall(
-    repo: Path, manifest: Manifest, agents: tuple[str, ...], force: bool
+    manifest: Manifest, agents: tuple[str, ...], force: bool
 ) -> tuple[Plan, Manifest]:
     plan = Plan()
     command_roots = [TARGETS[agent]["commands"] for agent in agents]
-    skill_roots = list(selected_skill_targets(agents))
+    other_agents = tuple(a for a in manifest.installed_agents if a not in agents)
+    skill_roots = set(selected_skill_targets(agents)) - set(selected_skill_targets(other_agents))
     rule_keys = {rel_to_home(TARGETS[agent]["rules"]) for agent in agents}
 
     remaining_files: dict[str, dict[str, str]] = {}
@@ -1220,7 +1198,6 @@ def plan_uninstall(
                 Action("update", "rules", key, new_text.encode("utf-8"), "uninstall block")
             )
 
-    plan.actions.extend(plan_obsolete(repo, agents).actions)
     remaining = Manifest(
         repo=manifest.repo, files=remaining_files, blocks=remaining_blocks
     )
@@ -1228,18 +1205,21 @@ def plan_uninstall(
 
 
 def do_uninstall(agents: tuple[str, ...], force: bool, dry_run: bool) -> int:
-    if (
-        not MANIFEST_FILE.is_file()
-        and not LEGACY_STATE_FILE.is_file()
-        and not LEGACY_MANAGED_SKILLS_FILE.is_file()
-    ):
+    if not MANIFEST_FILE.is_file():
+        if LEGACY_STATE_FILE.is_file() or LEGACY_MANAGED_SKILLS_FILE.is_file():
+            print(
+                "Cannot verify legacy file ownership. Review a sync with --dry-run before migrating.",
+                file=sys.stderr,
+            )
+            return 1
         print("nothing to uninstall (no manifest found).")
         return 0
 
-    repo = resolve_repo(pull=False)
-    sha = git_short_sha(repo)
-    manifest = load_manifest(repo, sha)
-    plan, remaining = plan_uninstall(repo, manifest, agents, force)
+    manifest = try_load_manifest()
+    if manifest is None:
+        print(f"cannot read {MANIFEST_FILE}", file=sys.stderr)
+        return 1
+    plan, remaining = plan_uninstall(manifest, agents, force)
 
     if dry_run:
         print_plan(plan, dry_run=True)
@@ -1263,9 +1243,6 @@ def do_uninstall(agents: tuple[str, ...], force: bool, dry_run: bool) -> int:
 
     prune_roots = [(TARGETS[agent]["commands"], True) for agent in agents]
     prune_roots.extend((target, True) for target in skill_targets)
-    prune_roots.extend(
-        (directory, True) for agent, directory in OBSOLETE_DIRS if agent in agents
-    )
 
     status = apply_run(plan.actions, "uninstall", prune_roots, finalize)
     if status != 0:
@@ -1337,18 +1314,20 @@ def read_installed_revision() -> str:
     return "(none)"
 
 
-def desired_file_paths(repo: Path) -> set[str]:
-    """Every file path the current source would install, for all agents."""
-    paths: set[str] = set()
-    for agent in ALL_AGENTS:
-        directory = TARGETS[agent]["commands"]
-        for source in command_files(repo):
-            paths.add(rel_to_home(directory / source.name))
-    for target in dict.fromkeys(AGENT_SKILL_TARGETS.values()):
-        for skill in skill_dirs(repo):
-            for relative in skill_payload(skill):
-                paths.add(rel_to_home(target / skill.name / relative))
-    return paths
+def desired_file_hashes(repo: Path) -> dict[str, str]:
+    """Hash each source file once, including nested skill resources."""
+    hashes: dict[str, str] = {}
+    for source in command_files(repo):
+        digest = sha256_file(source)
+        for agent in ALL_AGENTS:
+            hashes[rel_to_home(TARGETS[agent]["commands"] / source.name)] = digest
+    targets = selected_skill_targets(ALL_AGENTS)
+    for skill in skill_dirs(repo):
+        for relative, data in skill_payload(skill).items():
+            digest = sha256_bytes(data)
+            for target in targets:
+                hashes[rel_to_home(target / skill.name / relative)] = digest
+    return hashes
 
 
 def desired_block_hashes(repo: Path) -> dict[str, str]:
@@ -1359,17 +1338,23 @@ def desired_block_hashes(repo: Path) -> dict[str, str]:
 
 
 @dataclass
-class IntegrityReport:
-    """Per-artifact installation drift, grouped for separate reporting."""
+class CheckReport:
+    """Distinguish local changes from pending source updates."""
 
     modified: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
     unexpected: list[str] = field(default_factory=list)
+    new: list[str] = field(default_factory=list)
+    outdated: list[str] = field(default_factory=list)
     obsolete: list[str] = field(default_factory=list)
 
     @property
-    def drift(self) -> bool:
-        return bool(self.modified or self.missing or self.unexpected or self.obsolete)
+    def integrity_drift(self) -> bool:
+        return bool(self.modified or self.missing or self.unexpected)
+
+    @property
+    def sync_required(self) -> bool:
+        return bool(self.new or self.outdated or self.obsolete)
 
 
 def try_load_manifest() -> Manifest | None:
@@ -1382,24 +1367,20 @@ def try_load_manifest() -> Manifest | None:
         return None
 
 
-def check_integrity(repo: Path, manifest: Manifest) -> IntegrityReport:
-    """Compare installed content against the manifest and the current source.
-
-    Classification is relative to the manifest, so an agent that was never
-    installed is not reported as missing:
-
-    * ``modified``   a managed path exists but its content no longer matches
-                     its recorded hash (including a rules block body);
-    * ``missing``    a managed path is absent, or a recorded rules block no
-                     longer has its markers;
-    * ``unexpected`` the current source wants a path that exists but is not
-                     recorded in the manifest (an unmanaged collision);
-    * ``obsolete``   a recorded path that the current source no longer
-                     distributes (it would be pruned by the next run).
-    """
-    report = IntegrityReport()
-    desired_files = desired_file_paths(repo)
+def check_installation(repo: Path, manifest: Manifest) -> CheckReport:
+    report = CheckReport()
+    desired_files = desired_file_hashes(repo)
     desired_blocks = desired_block_hashes(repo)
+
+    installed = manifest.installed_agents
+    roots = tuple(TARGETS[agent]["commands"] for agent in installed) + selected_skill_targets(installed)
+
+    for recorded, desired in ((manifest.files, desired_files), (manifest.blocks, desired_blocks)):
+        for key, entry in sorted(recorded.items()):
+            if key not in desired:
+                report.obsolete.append(key)
+            elif entry.get("sha256") != desired[key]:
+                report.outdated.append(key)
 
     for relative, entry in sorted(manifest.files.items()):
         target = abs_from_home(relative)
@@ -1407,8 +1388,6 @@ def check_integrity(repo: Path, manifest: Manifest) -> IntegrityReport:
             report.missing.append(relative)
         elif sha256_file(target) != entry["sha256"]:
             report.modified.append(relative)
-        elif relative not in desired_files:
-            report.obsolete.append(relative)
 
     for key, entry in sorted(manifest.blocks.items()):
         target = abs_from_home(key)
@@ -1419,14 +1398,17 @@ def check_integrity(repo: Path, manifest: Manifest) -> IntegrityReport:
         if not has_block(text):
             report.missing.append(key)
             continue
-        if sha256_bytes(block_body(text).encode("utf-8")) != entry["sha256"]:
+        if sha256_bytes(block_body(text).encode("utf-8")) != entry.get("sha256"):
             report.modified.append(key)
 
     for relative in sorted(desired_files):
         if relative in manifest.files:
             continue
-        if abs_from_home(relative).is_file():
+        target = abs_from_home(relative)
+        if target.exists():
             report.unexpected.append(relative)
+        elif any(is_under(target, root) for root in roots):
+            report.new.append(relative)
 
     for key in sorted(desired_blocks):
         if key in manifest.blocks:
@@ -1469,27 +1451,32 @@ def do_check() -> int:
     print()
     print("integrity")
     manifest = try_load_manifest()
-    if manifest is not None:
-        report = check_integrity(repo, manifest)
-        for label in ("modified", "missing", "unexpected", "obsolete"):
+    if manifest is None:
+        if LEGACY_STATE_FILE.is_file():
+            print("  status     unknown (legacy install; run the installer to migrate)")
+        elif MANIFEST_FILE.exists():
+            print("  status     invalid manifest")
+        else:
+            print("  status     not installed")
+        print("\nsynchronization\n  status     unknown")
+        problem = True
+    else:
+        report = check_installation(repo, manifest)
+        for label in ("modified", "missing", "unexpected"):
             for relative in getattr(report, label):
                 print(f"  {label:<10} {abs_from_home(relative)}")
-        integrity_status = "drift detected" if report.drift else "ok"
-        integrity_problem = report.drift
-    elif LEGACY_STATE_FILE.is_file():
-        integrity_status = "unknown (legacy install; run the installer to migrate)"
-        integrity_problem = True
-    else:
-        integrity_status = "not installed"
-        integrity_problem = True
-    print(f"  status     {integrity_status}")
+        print(f"  status     {'drift detected' if report.integrity_drift else 'ok'}")
+        print("\nsynchronization")
+        for label in ("new", "outdated", "obsolete"):
+            for relative in getattr(report, label):
+                print(f"  {label:<10} {abs_from_home(relative)}")
+        print(f"  status     {'sync required' if report.sync_required else 'ok'}")
+        problem = report.integrity_drift or report.sync_required
 
     print()
     print_inventory(repo)
 
-    # Only installation integrity is a required check. Repository currency is
-    # informational: a verified release archive has no git metadata to compare.
-    return 1 if integrity_problem else 0
+    return 1 if problem else 0
 
 
 # ---------------------------------------------------------------------------
@@ -1502,7 +1489,7 @@ def main() -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="compare the installed revision with the upstream revision",
+        help="check installation integrity and synchronization; report upstream revision",
     )
     parser.add_argument(
         "--dry-run",

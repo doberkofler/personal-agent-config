@@ -100,14 +100,20 @@ re-run to install your edits.
 
 ```bash
 python3 ~/.ai-rules/src/sync_ai_rules.py            # install the checked-out content
-python3 ~/.ai-rules/src/sync_ai_rules.py --check    # revision status and content integrity
+python3 ~/.ai-rules/src/sync_ai_rules.py --check    # revision, integrity, and synchronization
 ```
 
-`--check` reports two independent statuses: the installed revision against
-upstream, and every installed file against its recorded SHA-256 (`modified`,
-`missing`, `unexpected`, `obsolete`). It exits nonzero on content drift or when
-the manifest cannot be read; the repository status is informational, since a
-release archive has no git metadata. To update, install a newer release tag, or
+`--check` reports three statuses:
+
+- **Repository:** installed revision compared with upstream (informational).
+- **Integrity:** local changes, missing files, and unmanaged collisions.
+- **Synchronization:** new, outdated, or obsolete rules, commands, and skill files
+  for installed agents, compared with the current source tree.
+
+The check exits nonzero if either required check fails or the manifest is unavailable.
+Review local changes before syncing. Sync and uninstall leave untracked files in
+former installation directories for manual cleanup, even with `--force`.
+To update, install a newer release tag, or
 `git -C ~/.ai-rules/src fetch --tags && git -C ~/.ai-rules/src checkout "$VERSION"`.
 
 Optional alias: `alias ai-rules='python3 ~/.ai-rules/src/sync_ai_rules.py'`.
@@ -132,7 +138,7 @@ git diff --check
 python3 sync_ai_rules.py --check
 ```
 
-Distribution integrity must report `ok`.
+Distribution integrity and synchronization must both report `ok`.
 
 ## Cut a release
 

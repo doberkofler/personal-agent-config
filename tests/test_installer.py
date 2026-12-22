@@ -344,6 +344,23 @@ class LegacyMigrationTests(InstallerTestCase):
             skill.mkdir(parents=True, exist_ok=True)
             (skill / "SKILL.md").write_text("OLD SKILL\n", encoding="utf-8")
 
+    def test_migration_does_not_adopt_personal_skill_files(self) -> None:
+        self._seed_legacy_install()
+        notes = self.fx.skill(SKILL_PRIMARY, "alpha") / "personal.md"
+        notes.write_text("MINE\n", encoding="utf-8")
+        self.assertEqual(0, self.fx.run().returncode)
+        self.assertNotIn(".agents/skills/alpha/personal.md", self.fx.manifest()["files"])
+        self.assertEqual(0, self.fx.run("--uninstall", "--force").returncode)
+        self.assertEqual("MINE\n", notes.read_text(encoding="utf-8"))
+
+    def test_legacy_uninstall_requires_verified_ownership(self) -> None:
+        self._seed_legacy_install()
+        before = harness.snapshot(self.fx.home, harness.INSTALL_TARGETS)
+        result = self.fx.run("--uninstall", "--force")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("legacy", result.stderr)
+        self.assertEqual(before, harness.snapshot(self.fx.home, harness.INSTALL_TARGETS))
+
     def test_legacy_install_migrates_without_refusing(self) -> None:
         self._seed_legacy_install()
 
@@ -504,6 +521,14 @@ class RollbackTests(InstallerTestCase):
 
 
 class UninstallTests(InstallerTestCase):
+    def test_partial_uninstall_keeps_skills_for_remaining_consumers(self) -> None:
+        self.assertEqual(0, self.fx.run("--agent", "pi", "--agent", "codex").returncode)
+        self.assertEqual(0, self.fx.run("--uninstall", "--agent", "pi").returncode)
+        self.assertTrue((self.fx.skill(SKILL_PRIMARY, "alpha") / "SKILL.md").is_file())
+        self.assertEqual(0, self.fx.run("--check").returncode)
+        self.assertEqual(0, self.fx.run("--uninstall", "--agent", "codex").returncode)
+        self.assertFalse(self.fx.skill(SKILL_PRIMARY, "alpha").exists())
+
     def test_uninstall_removes_only_managed_content(self) -> None:
         self.assertEqual(0, self.fx.run().returncode)
         user_command = self.fx.commands_dir("opencode") / "user.md"
@@ -610,6 +635,58 @@ class CheckTests(InstallerTestCase):
         self.assertEqual([], self._entries(result.stdout, "missing"))
         self.assertEqual([], self._entries(result.stdout, "unexpected"))
         self.assertEqual([], self._entries(result.stdout, "obsolete"))
+        self.assertIn("synchronization\n  status     ok", result.stdout)
+
+    def test_check_detects_unsynced_content_without_changing_installation(self) -> None:
+        self.assertEqual(0, self.fx.run().returncode)
+        self.fx.set_doc("rules.md", "# Revised rules\n")
+        self.fx.set_command("cmd.md", "revised command\n")
+        self.fx.set_skill("alpha", {"SKILL.md": "revised skill\n"})
+        before = harness.snapshot(self.fx.home, harness.INSTALL_TARGETS)
+
+        result = self.fx.run("--check")
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn("integrity\n  status     ok", result.stdout)
+        self.assertIn("synchronization\n", result.stdout)
+        self.assertIn("status     sync required", result.stdout)
+        expected = [
+            *[self.fx.rules(agent) for agent in harness.RULE_PATHS],
+            *[self.fx.commands_dir(agent) / "cmd.md" for agent in harness.COMMAND_DIRS],
+            *[self.fx.skill(root, "alpha") / "SKILL.md" for root in harness.SKILL_DIRS],
+        ]
+        self.assertCountEqual([str(p) for p in expected], self._entries(result.stdout, "outdated"))
+        self.assertEqual(before, harness.snapshot(self.fx.home, harness.INSTALL_TARGETS))
+        self.assertEqual(0, self.fx.run().returncode)
+        self.assertEqual(0, self.fx.run("--check").returncode)
+
+    def test_check_detects_new_files_only_for_installed_targets(self) -> None:
+        self.assertEqual(0, self.fx.run("--agent", "opencode").returncode)
+        self.fx.set_command("new.md", "new command\n")
+        self.fx.set_skill("beta", {"SKILL.md": "skill\n", "notes.md": "notes\n"})
+
+        result = self.fx.run("--check")
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertCountEqual(
+            [
+                str(self.fx.commands_dir("opencode") / "new.md"),
+                str(self.fx.skill(SKILL_PRIMARY, "beta") / "SKILL.md"),
+                str(self.fx.skill(SKILL_PRIMARY, "beta") / "notes.md"),
+            ],
+            self._entries(result.stdout, "new"),
+        )
+        self.assertEqual(0, self.fx.run("--agent", "opencode").returncode)
+        self.assertEqual(0, self.fx.run("--check").returncode)
+
+    def test_check_detects_stale_targets_after_partial_sync(self) -> None:
+        self.assertEqual(0, self.fx.run().returncode)
+        self.fx.set_doc("rules.md", "Updated\n")
+        self.assertEqual(0, self.fx.run("--agent", "claude").returncode)
+        result = self.fx.run("--check")
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertCountEqual(
+            [str(self.fx.rules(agent)) for agent in ("opencode", "codex", "pi")],
+            self._entries(result.stdout, "outdated"),
+        )
 
     def test_check_before_install_is_not_ok(self) -> None:
         result = self.fx.run("--check")
