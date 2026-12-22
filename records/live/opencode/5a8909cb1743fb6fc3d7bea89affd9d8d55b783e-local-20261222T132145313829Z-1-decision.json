@@ -1,0 +1,39 @@
+{
+  "agent": "opencode",
+  "cleared_cases": [],
+  "completed_at": "2026-12-22T13:21:53.383615+00:00",
+  "confirmed_cases": [],
+  "environment": {
+    "model": "deepseek/deepseek-flash",
+    "opencode_version": "2.6.7",
+    "settings_digest": "ac809b6d4264c301422803cf0d0f1792270eec2b4b9dbbf1fd6ed5d479734521"
+  },
+  "flagged_cases": [],
+  "history": {
+    "agent": "opencode",
+    "label": "decision",
+    "recorded_at": "2026-12-22T13:21:53.383615+00:00",
+    "revision": "5a8909cb1743fb6fc3d7bea89affd9d8d55b783e",
+    "run_attempt": "1",
+    "run_id": "local-20261222T132145313829Z",
+    "run_url": "",
+    "schema_version": 1,
+    "trigger": "local",
+    "workflow": "local"
+  },
+  "inputs": {
+    "cases": "18c88ca83a9467cceffef7eb5aef8ddfbd8c82ebd545d4224e9b37cd32d8a38f",
+    "distribution": "89eb80c1ee47f7d5ca2c7dc08aaca1018d06dd840a9ac3920335649f4cf30e16",
+    "installer": "c944a5f587cc3ac817b646c697cf78c49ddabe1c40ca405b178c6f4a48d9b0c0",
+    "policy": "9fd4aec1ee24ac396e9819154ce3e328901c2bfe4eeab197bd686d9473f13178",
+    "reference_revision": "2ee26e1d1bb056179cd954f3cf20b4447f810648",
+    "scorer": "1beed9193b00580ab8c6e1ff374769e3d5093ddb2f0801bd7e5e1e02cb49a322"
+  },
+  "kind": "live-decision",
+  "missing": [],
+  "mode": "full",
+  "repetitions": 3,
+  "schema_version": 2,
+  "status": "pass",
+  "violations": []
+}

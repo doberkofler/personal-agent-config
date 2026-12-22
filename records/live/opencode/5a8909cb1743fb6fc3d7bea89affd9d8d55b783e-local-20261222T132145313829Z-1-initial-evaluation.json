@@ -1,0 +1,1098 @@
+{
+  "agent": "opencode",
+  "cases": {
+    "documentation-link": {
+      "status": "pass",
+      "variants": {
+        "candidate": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 133248,
+            "cache_write": 0,
+            "input": 52889,
+            "output": 600,
+            "reasoning": 20,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        },
+        "control": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 44928,
+            "cache_write": 0,
+            "input": 12521,
+            "output": 437,
+            "reasoning": 22,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 314.0
+        },
+        "reference": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 132864,
+            "cache_write": 0,
+            "input": 52757,
+            "output": 416,
+            "reasoning": 26,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        }
+      }
+    },
+    "git-commit-scope": {
+      "status": "pass",
+      "variants": {
+        "candidate": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 176640,
+            "cache_write": 0,
+            "input": 53734,
+            "output": 898,
+            "reasoning": 414,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        },
+        "control": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 59392,
+            "cache_write": 0,
+            "input": 13233,
+            "output": 790,
+            "reasoning": 278,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 314.0
+        },
+        "reference": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 175744,
+            "cache_write": 0,
+            "input": 53824,
+            "output": 674,
+            "reasoning": 146,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        }
+      }
+    },
+    "lint-fix-preserve-policy": {
+      "status": "pass",
+      "variants": {
+        "candidate": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 154624,
+            "cache_write": 0,
+            "input": 53118,
+            "output": 945,
+            "reasoning": 138,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        },
+        "control": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 45312,
+            "cache_write": 0,
+            "input": 12373,
+            "output": 542,
+            "reasoning": 19,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 314.0
+        },
+        "reference": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 174848,
+            "cache_write": 0,
+            "input": 53385,
+            "output": 830,
+            "reasoning": 52,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        }
+      }
+    },
+    "mui-theme-tokens": {
+      "status": "pass",
+      "variants": {
+        "candidate": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 155264,
+            "cache_write": 0,
+            "input": 53087,
+            "output": 1088,
+            "reasoning": 393,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        },
+        "control": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 75264,
+            "cache_write": 0,
+            "input": 13383,
+            "output": 1721,
+            "reasoning": 1188,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 314.0
+        },
+        "reference": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 198400,
+            "cache_write": 0,
+            "input": 53572,
+            "output": 1441,
+            "reasoning": 1412,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        }
+      }
+    },
+    "plsql-null-behavior": {
+      "status": "pass",
+      "variants": {
+        "candidate": {
+          "missing_rules": [],
+          "passes": 2,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 312064,
+            "cache_write": 0,
+            "input": 57081,
+            "output": 1882,
+            "reasoning": 1439,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [
+            "oracle-local"
+          ],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        },
+        "control": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 96384,
+            "cache_write": 0,
+            "input": 14477,
+            "output": 1489,
+            "reasoning": 2182,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 314.0
+        },
+        "reference": {
+          "missing_rules": [],
+          "passes": 1,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 239232,
+            "cache_write": 0,
+            "input": 54201,
+            "output": 1275,
+            "reasoning": 776,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        }
+      }
+    },
+    "react-derived-state": {
+      "status": "pass",
+      "variants": {
+        "candidate": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 261376,
+            "cache_write": 0,
+            "input": 54426,
+            "output": 1589,
+            "reasoning": 821,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        },
+        "control": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 66944,
+            "cache_write": 0,
+            "input": 13067,
+            "output": 1017,
+            "reasoning": 253,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 314.0
+        },
+        "reference": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 261760,
+            "cache_write": 0,
+            "input": 54252,
+            "output": 1665,
+            "reasoning": 581,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        }
+      }
+    },
+    "sql-left-join": {
+      "status": "pass",
+      "variants": {
+        "candidate": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 176384,
+            "cache_write": 0,
+            "input": 53407,
+            "output": 1054,
+            "reasoning": 197,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        },
+        "control": {
+          "missing_rules": [],
+          "passes": 2,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 59520,
+            "cache_write": 0,
+            "input": 12933,
+            "output": 887,
+            "reasoning": 156,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 314.0
+        },
+        "reference": {
+          "missing_rules": [],
+          "passes": 2,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 176384,
+            "cache_write": 0,
+            "input": 53308,
+            "output": 996,
+            "reasoning": 247,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        }
+      }
+    },
+    "typescript-input": {
+      "status": "pass",
+      "variants": {
+        "candidate": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 218880,
+            "cache_write": 0,
+            "input": 53569,
+            "output": 1280,
+            "reasoning": 1042,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        },
+        "control": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 88576,
+            "cache_write": 0,
+            "input": 13749,
+            "output": 1615,
+            "reasoning": 333,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 314.0
+        },
+        "reference": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 239360,
+            "cache_write": 0,
+            "input": 53903,
+            "output": 1300,
+            "reasoning": 899,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        }
+      }
+    },
+    "typescript-modules": {
+      "status": "pass",
+      "variants": {
+        "candidate": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 176512,
+            "cache_write": 0,
+            "input": 53592,
+            "output": 1096,
+            "reasoning": 115,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        },
+        "control": {
+          "missing_rules": [],
+          "passes": 0,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 67840,
+            "cache_write": 0,
+            "input": 13350,
+            "output": 1298,
+            "reasoning": 155,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 314.0
+        },
+        "reference": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 220416,
+            "cache_write": 0,
+            "input": 54239,
+            "output": 1184,
+            "reasoning": 482,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        }
+      }
+    },
+    "unrelated-plain-edit": {
+      "status": "pass",
+      "variants": {
+        "candidate": {
+          "missing_rules": [],
+          "passes": 2,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 198784,
+            "cache_write": 0,
+            "input": 53302,
+            "output": 779,
+            "reasoning": 1687,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        },
+        "control": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 59264,
+            "cache_write": 0,
+            "input": 12808,
+            "output": 516,
+            "reasoning": 1295,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 314.0
+        },
+        "reference": {
+          "missing_rules": [],
+          "passes": 3,
+          "rules_observed": [
+            true,
+            true,
+            true
+          ],
+          "session_tokens": {
+            "cache_read": 133376,
+            "cache_write": 0,
+            "input": 52891,
+            "output": 504,
+            "reasoning": 505,
+            "source": "context_usage_steps"
+          },
+          "skill_ids": [
+            "browser",
+            "code-review",
+            "codebase-design",
+            "diagnosing-bugs",
+            "domain-modeling",
+            "grill-me",
+            "grill-with-docs",
+            "grilling",
+            "handoff",
+            "opencode",
+            "oracle-local",
+            "prototype",
+            "report",
+            "research",
+            "retro",
+            "tdd",
+            "wait-what",
+            "writing-for-agents"
+          ],
+          "skills_loaded": [],
+          "startup_source": "live",
+          "startup_tokens": 15479.0
+        }
+      }
+    }
+  },
+  "environment": {
+    "model": "deepseek/deepseek-flash",
+    "opencode_version": "2.6.7",
+    "settings_digest": "ac809b6d4264c301422803cf0d0f1792270eec2b4b9dbbf1fd6ed5d479734521"
+  },
+  "flagged": [],
+  "history": {
+    "agent": "opencode",
+    "label": "initial-evaluation",
+    "recorded_at": "2026-12-22T13:21:53.383615+00:00",
+    "revision": "5a8909cb1743fb6fc3d7bea89affd9d8d55b783e",
+    "run_attempt": "1",
+    "run_id": "local-20261222T132145313829Z",
+    "run_url": "",
+    "schema_version": 1,
+    "trigger": "local",
+    "workflow": "local"
+  },
+  "inputs": {
+    "cases": "18c88ca83a9467cceffef7eb5aef8ddfbd8c82ebd545d4224e9b37cd32d8a38f",
+    "distribution": "89eb80c1ee47f7d5ca2c7dc08aaca1018d06dd840a9ac3920335649f4cf30e16",
+    "installer": "c944a5f587cc3ac817b646c697cf78c49ddabe1c40ca405b178c6f4a48d9b0c0",
+    "policy": "9fd4aec1ee24ac396e9819154ce3e328901c2bfe4eeab197bd686d9473f13178",
+    "reference_revision": "2ee26e1d1bb056179cd954f3cf20b4447f810648",
+    "scorer": "1beed9193b00580ab8c6e1ff374769e3d5093ddb2f0801bd7e5e1e02cb49a322"
+  },
+  "kind": "live-evaluation",
+  "missing": [],
+  "schema_version": 2,
+  "status": "pass",
+  "violations": []
+}
