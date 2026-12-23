@@ -34,6 +34,10 @@ Codex, and Pi) and `~/.claude/skills/` (read by Claude Code) — because each
 harness scans several skills directories at once and duplicate skill names across
 them collide. OpenCode V2 officially supports `~/.agents/skills/` as a global
 compatibility source; using it avoids a second copy in its native skills directory.
+For locally user-invoked skills, the installer generates a minimal Codex
+`agents/openai.yaml` with `policy.allow_implicit_invocation: false` in
+`~/.agents/skills/`; upstream source sidecars stay omitted and user-owned sidecars
+are preserved.
 
 Requires `git` and Python 3.
 

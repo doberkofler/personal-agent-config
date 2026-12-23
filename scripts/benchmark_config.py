@@ -554,6 +554,9 @@ def _snapshot(home: Path) -> dict[str, bytes]:
     return result
 
 
+CODEX_MANUAL_SKILL_POLICY = b"policy:\n  allow_implicit_invocation: false\n"
+
+
 def _skill_payload(skill: Path) -> dict[str, bytes]:
     payload: dict[str, bytes] = {}
     for path in sorted(skill.rglob("*")):
@@ -563,6 +566,11 @@ def _skill_payload(skill: Path) -> dict[str, bytes]:
         if relative.parts[0] == "agents":
             continue
         payload[relative.as_posix()] = path.read_bytes()
+    skill_file = skill / "SKILL.md"
+    if skill_file.is_file():
+        frontmatter = _frontmatter(skill_file.read_text(encoding="utf-8"))
+        if frontmatter.get("disable-model-invocation", "").strip("'\"").lower() == "true":
+            payload["agents/openai.yaml"] = CODEX_MANUAL_SKILL_POLICY
     return payload
 
 

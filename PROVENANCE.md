@@ -41,7 +41,9 @@ generations is reported as a malformed block and left untouched.
   [`6634aff`](https://github.com/mattpocock/skills/commit/6634aff3416b6cd9cc6ac825ab68349096ff35eb)
   (2026-12-19)
 - Layout: upstream category directories are flattened to `skills/<name>/`.
-- Sidecars: upstream `agents/` directories are intentionally omitted.
+- Sidecars: upstream `agents/` directories are intentionally omitted. For locally
+  user-invoked skills, the installer generates a minimal Codex `agents/openai.yaml`
+  with `policy.allow_implicit_invocation: false` in `~/.agents/skills/`.
 
 `Verbatim` below means every retained payload file matched the audited snapshot.
 It does not include the intentionally omitted `agents/` sidecars. Each listed
@@ -338,7 +340,11 @@ Running `python3 sync_ai_rules.py`:
   The same relative links work in source and installed rules. Each example has its own manifest entry;
 - copies each `skills/<name>/` payload file to `~/.agents/skills/` and
   `~/.claude/skills/`, omitting only a top-level `agents/` sidecar directory and
-  `.DS_Store` files (a nested `agents/` directory is kept);
+  `.DS_Store` files (a nested `agents/` directory is kept). For skills with
+  `disable-model-invocation: true`, it generates `agents/openai.yaml` with
+  `policy.allow_implicit_invocation: false` in `~/.agents/skills/` only, so Codex
+  preserves the manual-only invocation policy without storing a second source copy;
+  existing user-owned sidecars are never adopted or overwritten;
 - copies each command to every agent's command directory, and reports matching native
   OpenCode skills under `~/.config/opencode/skills/` that override shared copies;
 - records every managed file and rules block, with its SHA-256, in

@@ -99,6 +99,40 @@ class EmptyInstallationTests(InstallerTestCase):
         self.assertTrue((target / "nested" / "agents" / "keep.md").is_file())
         self.assertFalse((target / ".DS_Store").exists())
 
+    def test_codex_manual_policy_is_generated_only_for_user_invoked_skills(self) -> None:
+        self.fx.set_skill(
+            "alpha",
+            {
+                "SKILL.md": "---\nname: alpha\ndescription: A.\ndisable-model-invocation: true\n---\nbody\n",
+                "agents/openai.yaml": "policy:\n  allow_implicit_invocation: true\n",
+            },
+        )
+        self.fx.set_skill("beta", {"SKILL.md": "---\nname: beta\ndescription: B.\n---\nbody\n"})
+        result = self.fx.run()
+        self.assertEqual(0, result.returncode, result.stderr)
+
+        shared = self.fx.skill(SKILL_PRIMARY, "alpha")
+        generated = (shared / "agents/openai.yaml").read_text(encoding="utf-8")
+        self.assertEqual("policy:\n  allow_implicit_invocation: false\n", generated)
+        self.assertFalse((self.fx.skill(SKILL_PRIMARY, "beta") / "agents").exists())
+        self.assertFalse((self.fx.skill(harness.SKILL_DIRS[1], "alpha") / "agents").exists())
+        manifest_key = (shared / "agents/openai.yaml").relative_to(self.fx.home).as_posix()
+        self.assertEqual("skill", self.fx.manifest()["files"][manifest_key]["kind"])
+
+    def test_user_owned_codex_policy_blocks_generation(self) -> None:
+        self.fx.set_skill(
+            "alpha",
+            {"SKILL.md": "---\nname: alpha\ndescription: A.\ndisable-model-invocation: true\n---\nbody\n"},
+        )
+        sidecar = self.fx.skill(SKILL_PRIMARY, "alpha") / "agents/openai.yaml"
+        sidecar.parent.mkdir(parents=True)
+        sidecar.write_text("USER OWNED\n", encoding="utf-8")
+
+        result = self.fx.run()
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual("USER OWNED\n", sidecar.read_text(encoding="utf-8"))
+        self.assertFalse(self.fx.manifest_file().exists())
+
     def test_repeated_runs_are_idempotent(self) -> None:
         self.assertEqual(0, self.fx.run().returncode)
         first = {agent: self.fx.rules(agent).read_bytes() for agent in harness.RULE_PATHS}
@@ -514,6 +548,20 @@ class LegacyMigrationTests(InstallerTestCase):
         self.assertNotIn(".agents/skills/alpha/personal.md", self.fx.manifest()["files"])
         self.assertEqual(0, self.fx.run("--uninstall", "--force").returncode)
         self.assertEqual("MINE\n", notes.read_text(encoding="utf-8"))
+
+    def test_migration_does_not_adopt_generated_codex_policy(self) -> None:
+        self._seed_legacy_install()
+        self.fx.set_skill(
+            "alpha",
+            {"SKILL.md": "---\nname: alpha\ndescription: A.\ndisable-model-invocation: true\n---\nbody\n"},
+        )
+        sidecar = self.fx.skill(SKILL_PRIMARY, "alpha") / "agents/openai.yaml"
+        sidecar.parent.mkdir(parents=True)
+        sidecar.write_text("USER OWNED\n", encoding="utf-8")
+
+        result = self.fx.run()
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual("USER OWNED\n", sidecar.read_text(encoding="utf-8"))
 
     def test_legacy_uninstall_requires_verified_ownership(self) -> None:
         self._seed_legacy_install()

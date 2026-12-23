@@ -24,6 +24,10 @@ directories at once and duplicate skill names across them collide:
   ~/.agents/skills   read by opencode, Codex, and Pi
   ~/.claude/skills   read by Claude Code
 
+Source skills may not contain a top-level ``agents/`` directory. For skills
+with ``disable-model-invocation: true``, the installer generates Codex's
+``agents/openai.yaml`` manual-invocation policy in ``~/.agents/skills``.
+
 Each global rules file links to optional examples in its sibling
 ``rule-examples/`` directory. These files are managed per agent.
 
@@ -643,7 +647,7 @@ def plan_documents(repo: Path, manifest: Manifest, agents: tuple[str, ...], *, f
 
 
 def skill_payload(skill: Path) -> dict[str, bytes]:
-    """Return the distributable files of a skill, keyed by relative path.
+    """Return the distributable source files of a skill, keyed by relative path.
 
     Only a top-level ``agents/`` directory and ``.DS_Store`` files are omitted;
     a nested ``agents/`` directory is legitimate content.
@@ -661,18 +665,50 @@ def skill_payload(skill: Path) -> dict[str, bytes]:
     return payload
 
 
+def disables_model_invocation(skill: Path) -> bool:
+    """Read whether the skill's frontmatter restricts invocation to the user."""
+    skill_file = skill / "SKILL.md"
+    if not skill_file.is_file():
+        return False
+    lines = skill_file.read_text(encoding="utf-8").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return False
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        key, separator, value = line.partition(":")
+        if separator and key.strip() == "disable-model-invocation":
+            return value.split("#", 1)[0].strip().strip("'\"").lower() == "true"
+    return False
+
+
+CODEX_MANUAL_SKILL_POLICY = b"policy:\n  allow_implicit_invocation: false\n"
+
+
+def target_skill_payload(skill: Path, target: Path) -> dict[str, bytes]:
+    """Add Codex's invocation policy only to the shared skills directory Codex reads."""
+    payload = skill_payload(skill)
+    if target == AGENT_SKILL_TARGETS["codex"] and disables_model_invocation(skill):
+        payload["agents/openai.yaml"] = CODEX_MANUAL_SKILL_POLICY
+    return payload
+
+
 def plan_skills(repo: Path, manifest: Manifest, targets: tuple[Path, ...], *, force: bool) -> Plan:
-    """Plan one copy of each payload per distinct skill directory."""
+    """Plan one copy of each skill payload per distinct directory."""
     skills = skill_dirs(repo)
-    payloads = {skill.name: skill_payload(skill) for skill in skills}
     desired: dict[str, bytes] = {}
     for dest in targets:
         for skill in skills:
-            for relative, data in payloads[skill.name].items():
+            for relative, data in target_skill_payload(skill, dest).items():
                 desired[rel_to_home(dest / skill.name / relative)] = data
     plan = plan_file_set(desired, manifest, "skill", force=force, roots=targets)
     plan.skill_count = len(skills)
-    plan.skill_files = sum(len(files) for files in payloads.values())
+    plan.skill_files = sum(len(skill_payload(skill)) for skill in skills)
+    plan.skill_files += sum(
+        target == AGENT_SKILL_TARGETS["codex"] and disables_model_invocation(skill)
+        for target in targets
+        for skill in skills
+    )
     return plan
 
 
@@ -1365,12 +1401,10 @@ def desired_file_hashes(repo: Path) -> dict[str, str]:
             digest = sha256_file(source)
             for root in roots:
                 hashes[rel_to_home(root / source.name)] = digest
-    targets = selected_skill_targets(ALL_AGENTS)
-    for skill in skill_dirs(repo):
-        for relative, data in skill_payload(skill).items():
-            digest = sha256_bytes(data)
-            for target in targets:
-                hashes[rel_to_home(target / skill.name / relative)] = digest
+    for target in selected_skill_targets(ALL_AGENTS):
+        for skill in skill_dirs(repo):
+            for relative, data in target_skill_payload(skill, target).items():
+                hashes[rel_to_home(target / skill.name / relative)] = sha256_bytes(data)
     return hashes
 
 

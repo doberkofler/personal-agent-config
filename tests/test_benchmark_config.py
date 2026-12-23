@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import io
 import json
 import shutil
@@ -132,6 +133,15 @@ class OfflineBaselineTests(unittest.TestCase):
         self.assertIsInstance(startup, dict)
         if isinstance(startup, dict):
             self.assertEqual("unavailable", startup["status"])
+
+    def test_expected_layout_generates_codex_manual_policy(self) -> None:
+        skill = self.root / "skills" / "alpha" / "SKILL.md"
+        _write(skill, "---\nname: alpha\ndescription: Alpha skill.\ndisable-model-invocation: true\n---\n")
+        policy = b"policy:\n  allow_implicit_invocation: false\n"
+        files = {entry.path: entry for entry in benchmark_config.measure(self.root).categories["skill_resources"].files}
+        entry = files[".agents/skills/alpha/agents/openai.yaml"]
+        self.assertEqual(len(policy), entry.size)
+        self.assertEqual(hashlib.sha256(policy).hexdigest(), entry.sha256)
 
     def test_cli_measure_candidate_and_check_reports(self) -> None:
         output = self.root / "measure.json"
