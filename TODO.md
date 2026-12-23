@@ -1,7 +1,8 @@
 # Personal Agent Configuration — TODO
 
-**Next:** Validate the full global distribution with the [OpenCode baseline](baseline-ci-plan.md)
-when live inference is authorized. Publication requires fresh passing release evidence.
+**Next:** Obtain approval before pushing `main` or publishing sanitized [OpenCode baseline](baseline-ci-plan.md)
+records to `baseline-history`. Recheck release evidence before tagging.
+The local run for `65b37d0` passes for unchanged inputs until 2026-12-31 10:27 UTC.
 Keep `docs/general-guidelines.md` fully loaded in every session across OpenCode, Claude Code, Codex, and Pi.
 Preserve each agent's built-in prompt.
 
@@ -96,9 +97,19 @@ Load optional examples and expertise on demand.
 - [x] Review the architecture report's CDN pins, strict Mermaid settings and consent instructions.
   [Render a synthetic report offline](benchmarks/skill-dry-runs.md#offline-architecture-report)
   and verify escaping, owner-only permissions and zero external requests.
-- [ ] Run the 13 OpenCode tasks against the pinned reference with all six global documents.
-  Compare token use, rule loading, adherence and task outcomes.
-  Obtain explicit approval before running paid inference.
+- [x] Run all 13 OpenCode tasks with all six global documents against the pinned reference.
+  On 2026-12-23, OpenCode 2.6.7 and `deepseek/deepseek-flash` completed 117 sessions without retries,
+  missing measurements or flagged regressions. All 39 candidate sessions loaded the expected rules
+  with one copy of the general guidelines. Local release verification passed.
+
+| Configuration | Passed | Median estimated startup tokens | Total session tokens |
+| --- | ---: | ---: | ---: |
+| Unconfigured control | 27/39 | 6,838 | 1,060,617 |
+| Reference `2ee26e1` | 36/39 | 22,003 | 3,309,589 |
+| Candidate `65b37d0` | 39/39 | 17,939 | 2,597,812 |
+
+The full comparison used 6,968,018 tokens at an estimated $0.2672–$0.5344.
+Obtain separate approval for any further paid inference.
 
 **Done when:** All four agents receive the complete global rules once before editing, without truncation.
 
