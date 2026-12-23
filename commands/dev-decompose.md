@@ -28,9 +28,10 @@ Your input is a fully-researched implementation plan. Your job is NOT to impleme
    build and test configs).
 3. Extract only the concrete patterns the worker must follow: exact imports, mock APIs, test setup,
    naming, and formatting.
-4. Present a brief breakdown outline (waves, task IDs, titles, deliverables, dependencies) and ask
-   the user to confirm it. Do not write the full task document until the user confirms. If the user
-   requests changes, revise the outline and ask again.
+4. Present a brief breakdown outline (waves, task IDs, titles, deliverables, dependencies, and
+   each wave's verification outcome) and ask the user to confirm it. Do not write the full task
+   document until the user confirms. If the user requests changes, revise the outline and ask
+   again.
 5. After confirmation, write the task specs.
 
 Never invent import patterns, mock APIs, or test structures. If a pattern is not in an existing
@@ -54,13 +55,19 @@ file, do not use it.
 6. **Wave-ordered**: Wave 1 has no dependencies. Wave 2 depends on Wave 1 outputs, and so on.
    Tasks that modify the same file or schema go in separate waves with an explicit dependency.
 7. **Err toward more, smaller tasks**: A failed small task is recoverable; a failed large task is not.
-8. **Wide mechanical refactors use expand-and-contract**:
+8. **Wide mechanical refactors use expand–migrate–contract**:
    - Expand wave: add the new interface, target form, or parallel implementation alongside the old
-     one without removing or breaking existing callers; add or update tests.
-   - Contract wave: migrate remaining callers, remove the old form, and delete now-unused code.
-     Contract tasks depend explicitly on every expand task and run only after the expand wave passes
-     CI. Keep each task scoped to one file or one tightly coupled deliverable even when the
-     refactor is repetitive.
+     one without removing or breaking existing callers. Add tests for the new path and confirm old
+     callers still work. Exit only after the wave passes CI.
+   - Migrate wave: move callers to the new form one file or tightly coupled deliverable at a time,
+     keeping the old form available for remaining callers. Each task names its old and new call
+     sites, depends on every expand task, preserves behavior, and records the verification result.
+     Exit only after all designated callers are migrated and CI passes.
+   - Contract wave: remove the old form, delete now-unused code, and run an explicit search or check
+     proving no callers or references remain. Contract tasks depend on every migrate task and run
+     only after the migrate wave passes CI.
+   - Keep each task standalone and scoped to one file or one tightly coupled deliverable even when
+     the refactor is repetitive.
 
 ## Reference Artifacts and Size Budget
 
@@ -205,10 +212,14 @@ used definitions inline in every task that uses them; workers do not read this a
 ## Final Checks
 
 - Every cross-task interface is written in full inside every task that touches it.
-- Every code task has explicit numbered CI steps bounded to 3 attempts, with a blocker report path.
+- Every code task has explicit numbered CI steps bounded to 3 attempts, an observable verification
+  outcome, and a blocker report path.
 - Reference Artifacts contain only real excerpts from the codebase and stay within 8 KiB per file
   and 24 KiB per task.
 - Waves and dependencies are explicit, and no conflicting tasks share a wave.
+- Wide refactors separate expand, migrate, and contract waves: expand proves old and new paths,
+  migrate proves every designated caller moved, and contract proves the old form is unreachable
+  and removed.
 - No issue tracker updates, publishing, or other out-of-scope actions are included.
 
 ## Input
