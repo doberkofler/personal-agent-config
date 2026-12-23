@@ -112,6 +112,23 @@ Intentional differences:
 - Keeps superseded ADRs with `superseded by ADR-NNNN` status instead of deleting them;
   a replacement ADR records the dropped approach and links the old record.
 
+#### `improve-codebase-architecture`
+
+Source:
+[`improve-codebase-architecture`](https://github.com/mattpocock/skills/tree/6634aff/skills/engineering/improve-codebase-architecture)
+
+Intentional differences:
+
+- Uses `CONTEXT.md`, `CONTEXT-MAP.md`, `CONTEXT-FORMAT.md`, and `ADR-FORMAT.md` instead of
+  upstream's `GLOSSARY` names and tracker-aware workflow.
+- Allows the initial exploration in the current session when subagents are unavailable or
+  declined, and requires disclosing that constraint.
+- Keeps upstream's temporary HTML report, before/after visuals, Tailwind/Mermaid CDNs, and
+  automatic browser opening, with a privacy note about external CDN requests.
+- Preserves superseded ADRs and updates domain context during the grilling loop.
+- Adopted after a read-only dry run on this repository identified concrete ownership-state
+  duplication without overlapping `codebase-design` or `dev-find-reinventions`.
+
 #### `prototype`
 
 Source:

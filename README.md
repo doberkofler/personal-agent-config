@@ -273,8 +273,11 @@ It checks complete rule text in each request that issues a change, then verifies
 Only system instructions and matching, earlier `read` or `skill` results can supply a standard.
 Missing, altered, duplicate and unexpected standards fail the check.
 It also checks project and nested instruction discovery, `CLAUDE.md` fallback and precedence,
-complete delivery at 32 KiB and 64 KiB, and preservation of the built-in prompt against an unconfigured baseline.
+complete delivery at 32 KiB and 64 KiB, skill visibility and explicit user-only loading, and
+preservation of the built-in prompt against an unconfigured baseline.
 The test uses no provider login or inference and supplies no release evidence.
+Offline instruction dry runs for adopted and updated skills are recorded in
+[`benchmarks/skill-dry-runs.md`](benchmarks/skill-dry-runs.md).
 
 The [customer join task](benchmarks/cases/sql-left-join/case.json) uses Python's built-in `sqlite3` module.
 The [scorer](scripts/benchmark_sql.py) runs one read-only `SELECT` with an explicit `JOIN ... ON` in fresh
@@ -422,6 +425,7 @@ directory.
 | [grill-with-docs](skills/grill-with-docs/SKILL.md) | Relentless interview that also writes ADRs and a glossary |
 | [grilling](skills/grilling/SKILL.md) | Grill a plan, decision, or idea to stress-test it |
 | [handoff](skills/handoff/SKILL.md) | Compact a conversation into a handoff document |
+| [improve-codebase-architecture](skills/improve-codebase-architecture/SKILL.md) | Find deepening opportunities and present a visual architecture review |
 | [oracle-local](skills/oracle-local/SKILL.md) | Query, test, and validate against a local Oracle database |
 | [prototype](skills/prototype/SKILL.md) | Build a throwaway prototype to answer a design question |
 | [research](skills/research/SKILL.md) | Investigate a topic against primary sources and capture the findings |

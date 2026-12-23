@@ -76,25 +76,40 @@ Load optional examples and expertise on demand.
   Verify unmatched customers, duplicate totals, NULLs and empty tables. Preserve historical scores.
 - [x] Verify OpenCode 2.6.7 discovery, `CLAUDE.md` fallback, duplicate detection, 32/64 KiB delivery
   and built-in prompt preservation with scripted requests.
-- [x] Document discovery, overrides and size limits for each supported agent, and warn about
-  Codex and Pi global override files without modifying them.
+- [x] Verify OpenCode skill visibility, `metadata.opencode/autoinvoke` precedence, and explicit
+  loading of user-invoked skills with scripted requests.
+- [x] Preserve user-invoked behavior in Codex with generated `agents/openai.yaml` policy while
+  protecting user-owned and legacy sidecars.
+- [x] Count only advertised skill metadata in the startup budget, lower both budgets, and retain
+  method-labelled historical measurements without cross-method comparisons.
+- [x] Document discovery, overrides, size limits, command syntax and skill metadata for each
+  supported agent, and warn about Codex and Pi global override files without modifying them.
 - [ ] Verify Claude Code, Codex and Pi runtime discovery, overrides and size limits when available.
 - [x] Keep Oracle coding standards separate from the `oracle-local` database workflow.
+- [x] Pilot a tracker-independent `to-spec` skill on the pending release-evidence initiative;
+  adopt the local variant that preserves unresolved decisions without issue-tracker dependencies.
+- [x] Pilot `improve-codebase-architecture` on this repository; adopt the local variant with
+  `CONTEXT.md` and optional delegation while retaining its visual HTML report for evaluation.
+- [x] Document individual dry runs for the two newly adopted skills; changed existing skills
+  have provenance, frontmatter, reference and scripted visibility coverage. Full behavioural
+  skill evaluation remains outside the 13 coding-rule benchmark cases.
 - [ ] Run the 13 OpenCode tasks against the pinned reference with all six global documents.
-  Compare token use, rule loading, adherence and task outcomes.
+  Compare token use, rule loading, adherence and task outcomes. Add this requires explicit paid
+  inference authorization.
 
 **Done when:** All four agents receive the complete global rules once before editing, without truncation.
 
 ## 5. Make commands portable and predictable
 
-- [ ] `dev-decompose`: Limit verification retries and explain when to stop and report a blocker.
-  Include only relevant excerpts within a size limit. Remove repeated instructions while preserving CI requirements.
-- [ ] `dev-find-reinventions`: Require evidence, locations, confidence, and severity for each finding.
+- [x] `dev-decompose`: Limit verification retries and explain when to stop and report a blocker.
+  Include only relevant excerpts within a size limit. Stop on unresolved consequential decisions,
+  add expand-and-contract migrations, and confirm the breakdown before writing full tasks.
+- [x] `dev-find-reinventions`: Require evidence, locations, confidence, and severity for each finding.
   Define how to handle invalid scope, missing tools, and repositories too large to inspect safely.
-- [ ] `dev-verimode`: Warn users before sending search terms to third parties.
-- [ ] `dev-reset`: Shorten the frontmatter description while preserving behavior.
-- [ ] Verify invocation syntax, arguments, and metadata on each agent.
-  Adapt unsupported formats or stop distributing them. Document compatibility.
+- [x] `dev-verimode`: Warn users before sending search terms to third parties and require consent.
+- [x] `dev-reset`: Shorten the frontmatter description while preserving behavior.
+- [x] Verify documented invocation syntax, arguments, and metadata on each agent; adapt invocation
+  policy and document compatibility. Runtime verification outside OpenCode remains deferred.
 
 **Done when:** Each supported command has a clear stopping condition and produces verifiable results.
 

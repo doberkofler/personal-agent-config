@@ -283,7 +283,16 @@ class DeliveryTests(unittest.TestCase):
         run_script(self.home, self.project, respond, prompt="@private-check Make the fixture change.")
         self.assertEqual(2, len(requests))
         system = _system_text(requests[0])
-        for hidden in ("handoff", "retro", "grill-me", "grill-with-docs", "wait-what", "private-check"):
+        for hidden in (
+            "handoff",
+            "retro",
+            "grill-me",
+            "grill-with-docs",
+            "wait-what",
+            "to-spec",
+            "improve-codebase-architecture",
+            "private-check",
+        ):
             self.assertNotIn(f"<id>{hidden}</id>", system)
         self.assertIn("<id>override-visible</id>", system)
         self.assertNotIn("<id>override-hidden</id>", system)

@@ -13,6 +13,7 @@ The following directories contain material copied or adapted from
 - `skills/grill-with-docs/`
 - `skills/grilling/`
 - `skills/handoff/`
+- `skills/improve-codebase-architecture/`
 - `skills/prototype/`
 - `skills/research/`
 - `skills/retro/`
