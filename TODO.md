@@ -93,12 +93,12 @@ Load optional examples and expertise on demand.
 - [x] Document individual dry runs for the two newly adopted skills; changed existing skills
   have provenance, frontmatter, reference and scripted visibility coverage. Full behavioural
   skill evaluation remains outside the 13 coding-rule benchmark cases.
-- [x] Validate the architecture review HTML scaffold and privacy safeguards: pinned CDN versions,
-  strict Mermaid security, escaping requirements, owner-only random temporary file, and explicit
-  consent before opening reports containing private or sensitive detail.
+- [x] Review the architecture report's CDN pins, strict Mermaid settings and consent instructions.
+  [Render a synthetic report offline](benchmarks/skill-dry-runs.md#offline-architecture-report)
+  and verify escaping, owner-only permissions and zero external requests.
 - [ ] Run the 13 OpenCode tasks against the pinned reference with all six global documents.
-  Compare token use, rule loading, adherence and task outcomes. Add this requires explicit paid
-  inference authorization.
+  Compare token use, rule loading, adherence and task outcomes.
+  Obtain explicit approval before running paid inference.
 
 **Done when:** All four agents receive the complete global rules once before editing, without truncation.
 
@@ -132,8 +132,8 @@ Cover the installer, release scripts, helpers, and tests on supported Python ver
 - [x] Confirm the first GitHub Actions run passes after pushing the workflow.
 - [x] Verify that missing tools, skipped required checks, and deliberate formatting, lint, type, or test failures
   produce a nonzero exit.
-- [x] Make routine provenance verification offline with committed snapshot hashes; provide an explicit
-  online audit command for refreshing or verifying against the pinned upstream snapshot.
+- [x] Check committed snapshot hashes offline and test malformed manifests and payload changes.
+  Use the same file comparison for the optional online audit against the pinned upstream snapshot.
 
 **Done when:** The same command passes locally and in CI and detects each tested failure.
 
