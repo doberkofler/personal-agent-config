@@ -228,6 +228,8 @@ This optional test uses disposable homes, synthetic repositories and a scripted 
 It checks complete rule text in each request that issues a change, then verifies which files actually changed.
 Only system instructions and matching, earlier `read` or `skill` results can supply a standard.
 Missing, altered, duplicate and unexpected standards fail the check.
+It also checks project and nested instruction discovery, `CLAUDE.md` fallback and precedence,
+complete delivery at 32 KiB and 64 KiB, and preservation of the built-in prompt against an unconfigured baseline.
 The test uses no provider login or inference and supplies no release evidence.
 
 The [customer join task](benchmarks/cases/sql-left-join/case.json) uses Python's built-in `sqlite3` module.

@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 GENERAL = "general-guidelines.md"
 TS = "typescript-rules.md"
 NEW_FILE = "src/nested/added.ts"
+READ_NESTED = ("read", {"path": "src/nested/seed.ts"})
 WRITE: Call = ("write", {"path": NEW_FILE, "content": "export {};\n"})
 SHELL: Call = ("shell", {"command": "echo '-- checked' >> query.sql"})
 PATCH: Call = (
@@ -38,6 +39,37 @@ PATCH: Call = (
         )
     },
 )
+
+
+def _system_text(messages: object) -> str:
+    if not isinstance(messages, list):
+        return ""
+    for message in messages:
+        if isinstance(message, dict) and message.get("role") == "system":
+            content = message.get("content")
+            if isinstance(content, str):
+                return content
+    return ""
+
+
+def _message_texts(messages: object) -> tuple[str, ...]:
+    if not isinstance(messages, list):
+        return ()
+    texts: list[str] = []
+    for message in messages:
+        if isinstance(message, dict):
+            content = message.get("content")
+            if isinstance(content, str):
+                texts.append(content)
+    return tuple(texts)
+
+
+def _builtin_prompt(system: str) -> str:
+    for marker in ("\n<available_skills>", "\nInstructions from: "):
+        index = system.find(marker)
+        if index >= 0:
+            system = system[:index]
+    return system
 
 
 class DeliveryTests(unittest.TestCase):
@@ -57,6 +89,7 @@ class DeliveryTests(unittest.TestCase):
         _install_distribution(self.home, REPO_ROOT)
         case = next(case for case in load_cases() if case.case_id == "typescript-modules")
         _prepare_project(case, self.project)
+        self.requests: list[object] = []
 
     def _probe(
         self,
@@ -71,6 +104,7 @@ class DeliveryTests(unittest.TestCase):
 
         def respond(messages: object) -> list[Call]:
             nonlocal turn, before
+            self.requests.append(messages)
             self.assertLessEqual(turn, len(steps))
             after = _project_snapshot(self.project)
             changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
@@ -82,9 +116,7 @@ class DeliveryTests(unittest.TestCase):
                 return []
             calls, target = steps[turn - 1]
             if target:
-                if not isinstance(messages, list):
-                    self.fail("missing provider messages")
-                system = "\n".join(msg["content"] for msg in messages if msg["role"] == "system")
+                system = _system_text(messages)
                 self.assertTrue(system.partition("Instructions from: ")[0].strip(), "missing built-in prompt")
                 self.system = system
                 results.append(check_request(messages, self.documents, expected))
@@ -101,6 +133,44 @@ class DeliveryTests(unittest.TestCase):
             self._probe(tuple(self.documents), ([WRITE], NEW_FILE), ([SHELL], "query.sql")),
             [(), ()],
         )
+
+    def test_project_and_nested_instructions_are_discovered_before_the_change(self) -> None:
+        """Load root instructions initially and nested instructions after reading a nested file."""
+        project_marker = "PROJECT_INSTRUCTION_SENTINEL"
+        nested_marker = "NESTED_INSTRUCTION_SENTINEL"
+        nested_claude = "NESTED_CLAUDE_SENTINEL"
+        (self.project / "AGENTS.md").write_text(project_marker + "\n", encoding="utf-8")
+        nested = self.project / "src/nested"
+        nested.mkdir(parents=True, exist_ok=True)
+        (nested / "seed.ts").write_text("export {};\n", encoding="utf-8")
+        (nested / "AGENTS.md").write_text(nested_marker + "\n", encoding="utf-8")
+        (nested / "CLAUDE.md").write_text(nested_claude + "\n", encoding="utf-8")
+        target = "src/nested/added.ts"
+        write: Call = ("write", {"path": target, "content": "export {};\n"})
+
+        self.assertEqual(
+            self._probe(tuple(self.documents), ([READ_NESTED], None), ([write], target)),
+            [()],
+        )
+
+        first = _message_texts(self.requests[0])
+        system = _system_text(self.requests[0])
+        self.assertEqual(system.count(project_marker), 1)
+        self.assertFalse(nested_marker in system)
+        self.assertFalse(any(nested_marker in text for text in first))
+        loaded = [text for text in _message_texts(self.requests[1]) if text.startswith("Instructions from: ")]
+        self.assertEqual(1, len(loaded))
+        self.assertIn("src/nested/AGENTS.md\n" + nested_marker, loaded[0])
+        self.assertFalse(any(nested_claude in text for text in _message_texts(self.requests[2])))
+
+    def test_project_claude_md_is_fallback_when_agents_md_is_missing(self) -> None:
+        """Use project CLAUDE.md when no project AGENTS.md exists."""
+        marker = "CLAUDE_PROJECT_FALLBACK_SENTINEL"
+        (self.project / "CLAUDE.md").write_text(marker + "\n", encoding="utf-8")
+
+        self.assertEqual(self._probe(tuple(self.documents), ([WRITE], NEW_FILE)), [()])
+
+        self.assertEqual(self.system.count(marker), 1)
 
     def test_skill_must_return_before_the_change(self) -> None:
         """A simultaneous skill call misses the new file and supplies the next edit."""
@@ -129,6 +199,7 @@ class DeliveryTests(unittest.TestCase):
         original = "User preface.\n" + self.rules.read_text(encoding="utf-8") + "User ending.\n"
         self.rules.write_text(original, encoding="utf-8")
         (self.project / "AGENTS.md").write_text("Project marker.\n", encoding="utf-8")
+        (self.project / "CLAUDE.md").write_text("Project fallback marker.\n", encoding="utf-8")
         fallback = self.home / ".claude/CLAUDE.md"
         fallback.parent.mkdir()
         fallback.write_text("Fallback marker.\n", encoding="utf-8")
@@ -136,7 +207,51 @@ class DeliveryTests(unittest.TestCase):
         for marker in ("User preface.", "User ending.", "Project marker."):
             self.assertEqual(self.system.count(marker), 1)
         self.assertFalse("Fallback marker." in self.system)
+        self.assertFalse("Project fallback marker." in self.system)
         self.assertTrue(self.rules.read_text(encoding="utf-8") == original)
+
+    def _check_sized_rules(self, size: int, source: str, expected: tuple[str, ...]) -> None:
+        prefix = "\n\n<!-- padding -->\n"
+        padding = size - len((source + prefix).encode("utf-8"))
+        self.assertGreaterEqual(padding, 0)
+        body = source + prefix + "x" * padding
+        self.assertEqual(len(body.encode("utf-8")), size)
+        installed = render_block(body)
+        self.rules.write_text(installed, encoding="utf-8")
+
+        self.assertEqual(self._probe(expected, ([WRITE], NEW_FILE)), [()])
+
+        self.assertEqual(self.system.count(installed), 1)
+
+    def test_complete_rule_delivery_at_32_kib(self) -> None:
+        """Deliver a complete 32 KiB instruction file without truncation."""
+        self._check_sized_rules(32 * 1024, self.documents[GENERAL], (GENERAL,))
+
+    def test_complete_rule_delivery_at_64_kib(self) -> None:
+        """Deliver all complete rule documents in a 64 KiB instruction file."""
+        all_documents = "\n\n".join(self.documents.values())
+        self._check_sized_rules(64 * 1024, all_documents, tuple(self.documents))
+
+    def test_builtin_prompt_preserved(self) -> None:
+        """Keep the built-in prompt identical to an unconfigured OpenCode baseline."""
+        self.assertEqual(self._probe(tuple(self.documents), ([WRITE], NEW_FILE)), [()])
+        with _temporary_directory() as base:
+            home = base / "home"
+            (home / ".config/opencode").mkdir(parents=True)
+            project = base / "project"
+            case = next(case for case in load_cases() if case.case_id == "typescript-modules")
+            _prepare_project(case, project)
+            baseline: list[object] = []
+
+            def record(messages: object) -> list[Call]:
+                baseline.append(messages)
+                return []
+
+            run_script(home, project, record)
+        expected = _builtin_prompt(_system_text(baseline[-1]))
+        self.assertTrue(expected)
+        self.assertEqual(_builtin_prompt(self.system), expected)
+        self.assertLess(len(expected), self.system.index("Instructions from: "))
 
     def test_inherited_duplicate_detected(self) -> None:
         """An independent project instruction can add another copy to a session."""
