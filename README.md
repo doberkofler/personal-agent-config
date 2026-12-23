@@ -427,6 +427,7 @@ directory.
 | [research](skills/research/SKILL.md) | Investigate a topic against primary sources and capture the findings |
 | [retro](skills/retro/SKILL.md) | Review a coding session for improvements to the agent environment |
 | [tdd](skills/tdd/SKILL.md) | Test-driven development and red-green-refactor |
+| [to-spec](skills/to-spec/SKILL.md) | Synthesize a conversation into a local Markdown specification without a tracker |
 | [wait-what](skills/wait-what/SKILL.md) | Re-pitch the previous message when it did not land |
 | [writing-for-agents](skills/writing-for-agents/SKILL.md) | Write skills, `AGENTS.md`, and `CLAUDE.md` for agents |
 

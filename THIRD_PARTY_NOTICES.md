@@ -17,6 +17,7 @@ The following directories contain material copied or adapted from
 - `skills/research/`
 - `skills/retro/`
 - `skills/tdd/`
+- `skills/to-spec/`
 - `skills/wait-what/`
 - `skills/writing-for-agents/`
 

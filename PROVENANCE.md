@@ -144,6 +144,22 @@ Intentional differences:
 - Uses established or user-specified test seams without routine confirmation.
   Asks when the choice materially affects coverage and remains unclear, or when the user requests approval.
 
+#### `to-spec`
+
+Source:
+[`to-spec`](https://github.com/mattpocock/skills/tree/6634aff/skills/engineering/to-spec)
+
+Intentional differences:
+
+- Uses `CONTEXT.md` and `CONTEXT-MAP.md` vocabulary instead of `GLOSSARY.md`.
+- Writes no issue tracker or triage labels; returns a local Markdown specification and
+  writes a file only at a user-supplied or user-approved path.
+- Keeps requirements concise and includes explicit Unresolved Decisions so decomposition
+  does not invent consequential defaults.
+- Retains durable commands and evidence requirements where they define a decision.
+- Adopted after a tracker-independent dry run synthesized this repository's pending
+  release-evidence work.
+
 #### `wait-what`
 
 Source:
