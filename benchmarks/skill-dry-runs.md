@@ -15,7 +15,7 @@ smoke tests in the respective agent runtimes.
 | `retro` | Session review proposes steering-file changes | Uses `writing-for-agents` for steering-file style while retaining evidence requirements and local standards discovery |
 | `tdd` | Test mocks a boundary dependency | Mock behavior must come from recorded response, docs/types, or contract test; local seam-agreement adaptation remains |
 | `to-spec` | Synthesize pending release-evidence initiative without a tracker | Produced concise specification with confirmed facts, open decisions, test commands and exclusions; adopted |
-| `improve-codebase-architecture` | Read-only architecture review of this repository | Identified concrete ownership-state and decision-gate duplication; visual report retained; adopted with local context names |
+| `improve-codebase-architecture` | Read-only architecture review and HTML safety/privacy audit of this repository | Identified concrete ownership-state and decision-gate duplication; report scaffold validated with escaping, strict Mermaid security, pinned CDN versions, owner-only temp file, and consent gating; adopted with local context names |
 
 Scripted OpenCode checks cover installation, frontmatter validation, visibility of advertised
 skills, explicit loading of user-invoked skills, complete rule delivery and rule adherence on

@@ -125,8 +125,11 @@ Intentional differences:
   upstream's `GLOSSARY` names and tracker-aware workflow.
 - Allows the initial exploration in the current session when subagents are unavailable or
   declined, and requires disclosing that constraint.
-- Keeps upstream's temporary HTML report, before/after visuals, Tailwind/Mermaid CDNs, and
-  automatic browser opening, with a privacy note about external CDN requests.
+- Keeps upstream's temporary HTML report and before/after visuals, with pinned Tailwind/Mermaid
+  CDNs and automatic browser opening for public, non-sensitive repositories; private or sensitive
+  reports require explicit consent before opening, with a chat or offline fallback.
+- Uses owner-only random temporary files, requires HTML escaping, strict Mermaid security, and
+  redaction of secrets and sensitive identifiers before rendering.
 - Preserves superseded ADRs and updates domain context during the grilling loop.
 - Adopted after a read-only dry run on this repository identified concrete ownership-state
   duplication without overlapping `codebase-design` or `dev-find-reinventions`.

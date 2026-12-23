@@ -1,6 +1,6 @@
 # HTML Report Format
 
-The architectural review is rendered as a single self-contained HTML file in the OS temp directory. Tailwind and Mermaid both come from CDNs. Mermaid handles graph-shaped diagrams reliably; hand-built divs and inline SVG handle the more editorial visuals (mass diagrams, cross-sections). Mix the two: don't lean on Mermaid for everything, it'll start to look generic.
+The architectural review is rendered as a single HTML file in the OS temp directory with owner-only permissions and a random name (see [SKILL.md](SKILL.md)). Pinned Tailwind and Mermaid builds come from public CDNs; obtain consent as required by SKILL.md before opening. Mermaid handles graph-shaped diagrams reliably; hand-built divs and inline SVG handle the more editorial visuals (mass diagrams, cross-sections). Mix the two: don't lean on Mermaid for everything, it'll start to look generic.
 
 ## Scaffold
 
@@ -9,11 +9,24 @@ The architectural review is rendered as a single self-contained HTML file in the
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Architecture review for {{repo name}}</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Architecture review for {{escaped repo name}}</title>
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
     <script type="module">
-      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
-      mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.6.0/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({ startOnLoad: false, theme: "neutral", securityLevel: "strict" });
+      try {
+        if (document.readyState === "loading") {
+          await new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+        }
+        await mermaid.run();
+      } catch (error) {
+        console.error(error);
+        for (const diagram of document.querySelectorAll("pre.mermaid")) {
+          diagram.classList.add("border", "border-amber-400", "bg-amber-50", "p-3");
+        }
+      }
     </script>
     <style>
       /* small custom layer for things Tailwind doesn't cover cleanly:
@@ -33,11 +46,15 @@ The architectural review is rendered as a single self-contained HTML file in the
 </html>
 ```
 
+## Escaping and safety
+
+Before writing the HTML, HTML-escape every inserted repository value — repository name, paths, symbols, labels, and findings — replacing `&`, `<`, `>`, `"`, and `'` with entities. Do not build the report with unescaped template interpolation or `innerHTML`. Mermaid source is also untrusted data: keep `securityLevel: "strict"`, and do not add `click` directives, raw HTML labels, external links, event-handler attributes, inline app scripts, analytics, remote fonts/images, or other remote resources. Redact secrets, credentials, environment values, customer data, and unnecessary internal identifiers before rendering. The pinned Tailwind and Mermaid scripts above are the only permitted external resources.
+
 ## Header
 
 Repo name, date, and a compact legend: solid box = module, dashed line = seam, red arrow = leakage, thick dark box = deep module. No introduction paragraph. Straight into the candidates.
 
-The page loads Tailwind and Mermaid from public CDNs. The report file stays in the OS temporary directory; keep sensitive repository detail out when the browser should not contact third-party CDNs.
+The page loads pinned Tailwind and Mermaid from public CDNs, so opening it shares rendered repository text with those origins; follow the consent check in SKILL.md first. The report file stays in the OS temporary directory; that limits repository pollution, not disclosure.
 
 ## Candidate card
 
@@ -99,7 +116,7 @@ Before: a tree of function calls rendered as nested boxes. After: the same tree 
 - Colour sparingly: one accent (emerald or indigo) plus red for leakage and amber for warnings.
 - Keep diagrams ~320px tall so before/after sits comfortably side by side without scrolling.
 - Use `text-xs uppercase tracking-wider` for module labels inside diagrams, so they read as schematic, not as UI.
-- The only scripts are the Tailwind CDN and the Mermaid ESM import. The report is otherwise static: no app code, no interactivity beyond Mermaid's own rendering.
+- The only scripts are the pinned Tailwind CDN and Mermaid ESM import in the scaffold. The report is otherwise static: no inline app code, event-handler attributes, click handlers, analytics, or interactivity beyond Mermaid's own strict rendering.
 
 ## Top recommendation section
 

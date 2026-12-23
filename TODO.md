@@ -93,6 +93,9 @@ Load optional examples and expertise on demand.
 - [x] Document individual dry runs for the two newly adopted skills; changed existing skills
   have provenance, frontmatter, reference and scripted visibility coverage. Full behavioural
   skill evaluation remains outside the 13 coding-rule benchmark cases.
+- [x] Validate the architecture review HTML scaffold and privacy safeguards: pinned CDN versions,
+  strict Mermaid security, escaping requirements, owner-only random temporary file, and explicit
+  consent before opening reports containing private or sensitive detail.
 - [ ] Run the 13 OpenCode tasks against the pinned reference with all six global documents.
   Compare token use, rule loading, adherence and task outcomes. Add this requires explicit paid
   inference authorization.
@@ -103,13 +106,15 @@ Load optional examples and expertise on demand.
 
 - [x] `dev-decompose`: Limit verification retries and explain when to stop and report a blocker.
   Include only relevant excerpts within a size limit. Stop on unresolved consequential decisions,
-  add expand-and-contract migrations, and confirm the breakdown before writing full tasks.
+  split wide refactors into expand–migrate–contract waves with explicit verification outcomes, and
+  confirm the breakdown before writing full tasks.
 - [x] `dev-find-reinventions`: Require evidence, locations, confidence, and severity for each finding.
   Define how to handle invalid scope, missing tools, and repositories too large to inspect safely.
 - [x] `dev-verimode`: Warn users before sending search terms to third parties and require consent.
 - [x] `dev-reset`: Shorten the frontmatter description while preserving behavior.
-- [x] Verify documented invocation syntax, arguments, and metadata on each agent; adapt invocation
-  policy and document compatibility. Runtime verification outside OpenCode remains deferred.
+- [x] Verify OpenCode discovery and argument expansion for all four developer commands through the
+  scripted command API test, and document nested-command and argument handling per agent. Runtime
+  verification outside OpenCode remains deferred.
 
 **Done when:** Each supported command has a clear stopping condition and produces verifiable results.
 
@@ -127,6 +132,8 @@ Cover the installer, release scripts, helpers, and tests on supported Python ver
 - [x] Confirm the first GitHub Actions run passes after pushing the workflow.
 - [x] Verify that missing tools, skipped required checks, and deliberate formatting, lint, type, or test failures
   produce a nonzero exit.
+- [x] Make routine provenance verification offline with committed snapshot hashes; provide an explicit
+  online audit command for refreshing or verifying against the pinned upstream snapshot.
 
 **Done when:** The same command passes locally and in CI and detects each tested failure.
 
