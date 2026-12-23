@@ -26,6 +26,10 @@ Translate the user's request into one immutable scope before dispatching reviewe
 
 Stop when the reference is invalid or the selected scope contains no changes.
 
+State the actual scope in the report. A fixed-point review covers committed changes only:
+list any modified or untracked files as excluded, and offer to review them separately.
+Do not silently include unrelated local work.
+
 ## 2. Identify the spec source
 
 Use the first available source:

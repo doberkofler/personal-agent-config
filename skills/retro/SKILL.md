@@ -10,7 +10,7 @@ Suggest improvements to the coding agent's **environment** that would improve fu
 
 ## Steps
 
-1. Invoke `writing-for-agents` for the writing style guide.
+1. Call the Skill tool with `writing-for-agents` for the style guide to steering files.
 
 2. Read the primary sources for the session the user specifies. This may require
    searching local session logs. If the user does not specify a session, use the

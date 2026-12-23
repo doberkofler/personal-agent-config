@@ -38,8 +38,8 @@ generations is reported as a malformed block and left untouched.
 
 - Repository: [mattpocock/skills](https://github.com/mattpocock/skills)
 - Last fully audited snapshot:
-  [`4ae2317`](https://github.com/mattpocock/skills/commit/4ae2317ddb22b046e26455e4f9c9b3aaaf62212d)
-  (2026-10-31)
+  [`6634aff`](https://github.com/mattpocock/skills/commit/6634aff3416b6cd9cc6ac825ab68349096ff35eb)
+  (2026-12-19)
 - Layout: upstream category directories are flattened to `skills/<name>/`.
 - Sidecars: upstream `agents/` directories are intentionally omitted.
 
@@ -56,32 +56,33 @@ documents are not covered by that upstream notice.
 
 ### Verbatim skills
 
-- [`grill-me`](https://github.com/mattpocock/skills/tree/4ae2317/skills/productivity/grill-me)
-- [`grill-with-docs`](https://github.com/mattpocock/skills/tree/4ae2317/skills/engineering/grill-with-docs)
-- [`grilling`](https://github.com/mattpocock/skills/tree/4ae2317/skills/productivity/grilling)
-- [`handoff`](https://github.com/mattpocock/skills/tree/4ae2317/skills/productivity/handoff)
-- [`research`](https://github.com/mattpocock/skills/tree/4ae2317/skills/engineering/research)
-- [`writing-for-agents`](https://github.com/mattpocock/skills/tree/4ae2317/skills/productivity/writing-for-agents)
+- [`grill-me`](https://github.com/mattpocock/skills/tree/6634aff/skills/productivity/grill-me)
+- [`grill-with-docs`](https://github.com/mattpocock/skills/tree/6634aff/skills/engineering/grill-with-docs)
+- [`grilling`](https://github.com/mattpocock/skills/tree/6634aff/skills/productivity/grilling)
+- [`handoff`](https://github.com/mattpocock/skills/tree/6634aff/skills/productivity/handoff)
+- [`research`](https://github.com/mattpocock/skills/tree/6634aff/skills/engineering/research)
+- [`writing-for-agents`](https://github.com/mattpocock/skills/tree/6634aff/skills/productivity/writing-for-agents)
 
 ### Adapted skills
 
 #### `code-review`
 
 Source:
-[`code-review`](https://github.com/mattpocock/skills/tree/4ae2317/skills/engineering/code-review)
+[`code-review`](https://github.com/mattpocock/skills/tree/6634aff/skills/engineering/code-review)
 
 Intentional differences:
 
 - Accepts a local document, conversation requirements, or no spec.
 - Has no issue-tracker or setup dependency.
 - Reviews current uncommitted work as well as fixed-point commit ranges.
+- Discloses uncommitted files excluded from a fixed-point review instead of silently including them.
 - Launches parallel reviewers only after an explicit user review request.
 - Keeps all review work read-only and requires severity, evidence, and impact.
 
 #### `codebase-design`
 
 Source:
-[`codebase-design`](https://github.com/mattpocock/skills/tree/4ae2317/skills/engineering/codebase-design)
+[`codebase-design`](https://github.com/mattpocock/skills/tree/6634aff/skills/engineering/codebase-design)
 
 Intentional difference: uses the local `CONTEXT.md` domain-language convention
 instead of upstream `GLOSSARY.md`.
@@ -89,7 +90,7 @@ instead of upstream `GLOSSARY.md`.
 #### `diagnosing-bugs`
 
 Source:
-[`diagnosing-bugs`](https://github.com/mattpocock/skills/tree/4ae2317/skills/engineering/diagnosing-bugs)
+[`diagnosing-bugs`](https://github.com/mattpocock/skills/tree/6634aff/skills/engineering/diagnosing-bugs)
 
 Intentional differences:
 
@@ -100,15 +101,19 @@ Intentional differences:
 #### `domain-modeling`
 
 Source:
-[`domain-modeling`](https://github.com/mattpocock/skills/tree/4ae2317/skills/engineering/domain-modeling)
+[`domain-modeling`](https://github.com/mattpocock/skills/tree/6634aff/skills/engineering/domain-modeling)
 
-Intentional difference: retains `CONTEXT.md`, `CONTEXT-MAP.md`, and
-`CONTEXT-FORMAT.md` instead of upstream's `GLOSSARY` names.
+Intentional differences:
+
+- Retains `CONTEXT.md`, `CONTEXT-MAP.md`, and `CONTEXT-FORMAT.md` instead of upstream's
+  `GLOSSARY` names.
+- Keeps superseded ADRs with `superseded by ADR-NNNN` status instead of deleting them;
+  a replacement ADR records the dropped approach and links the old record.
 
 #### `prototype`
 
 Source:
-[`prototype`](https://github.com/mattpocock/skills/tree/4ae2317/skills/engineering/prototype)
+[`prototype`](https://github.com/mattpocock/skills/tree/6634aff/skills/engineering/prototype)
 
 Intentional difference: records the prototype branch in the implementation commit
 instead of requiring an issue tracker.
@@ -116,7 +121,7 @@ instead of requiring an issue tracker.
 #### `retro`
 
 Source:
-[`retro`](https://github.com/mattpocock/skills/tree/4ae2317/skills/engineering/retro)
+[`retro`](https://github.com/mattpocock/skills/tree/6634aff/skills/engineering/retro)
 
 Intentional differences:
 
@@ -128,7 +133,7 @@ Intentional differences:
 #### `tdd`
 
 Source:
-[`tdd`](https://github.com/mattpocock/skills/tree/4ae2317/skills/engineering/tdd)
+[`tdd`](https://github.com/mattpocock/skills/tree/6634aff/skills/engineering/tdd)
 
 Intentional differences:
 
@@ -140,7 +145,7 @@ Intentional differences:
 #### `wait-what`
 
 Source:
-[`wait-what`](https://github.com/mattpocock/skills/tree/4ae2317/skills/productivity/wait-what)
+[`wait-what`](https://github.com/mattpocock/skills/tree/6634aff/skills/productivity/wait-what)
 
 Intentional difference: uses `CONTEXT.md` and `CONTEXT-MAP.md` instead of upstream's
 `GLOSSARY` names.

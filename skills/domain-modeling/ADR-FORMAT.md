@@ -22,6 +22,13 @@ Only include these when they add genuine value. Most ADRs won't need them.
 - **Considered Options**: only when the rejected alternatives are worth remembering
 - **Consequences**: only when non-obvious downstream effects need to be called out
 
+## When a decision changes
+
+An ADR records why a decision was made; it is history, not a description of the current code.
+When a new decision replaces an accepted one, write a new ADR, record the previous approach
+and why it was dropped in its **Considered Options**, and mark the old ADR `superseded by ADR-NNNN`.
+Keep the old ADR and link the two records. Do not delete superseded ADRs.
+
 ## Numbering
 
 Scan `docs/adr/` for the highest existing number and increment by one.
