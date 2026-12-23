@@ -6,21 +6,35 @@ tests the evidence checker without requiring a local OpenCode installation.
 
 from __future__ import annotations
 
+import base64
+import contextlib
 import json
+import queue
+import secrets
+import subprocess
+import threading
+import time
 import unittest
+import urllib.request
 from typing import TYPE_CHECKING, override
 
 from scripts.benchmark_sessions import (
+    _command_env,
+    _free_port,
     _install_distribution,
     _prepare_project,
     _project_snapshot,
+    _read_lines,
+    _stop_process,
     _temporary_directory,
+    _wait_for_server,
     load_cases,
 )
 from scripts.rule_delivery import check_request
 from sync_ai_rules import render_block
+from tests import validators
 from tests.harness import REPO_ROOT
-from tests.opencode_provider import run_script
+from tests.opencode_provider import run_script, scripted_provider
 
 if TYPE_CHECKING:
     from tests.opencode_provider import Call
@@ -70,6 +84,67 @@ def _builtin_prompt(system: str) -> str:
         if index >= 0:
             system = system[:index]
     return system
+
+
+def _json_object(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        msg = "expected a JSON object"
+        raise TypeError(msg)
+    result: dict[str, object] = {}
+    for key, item in value.items():
+        if not isinstance(key, str):
+            msg = "expected string JSON keys"
+            raise TypeError(msg)
+        result[key] = item
+    return result
+
+
+def _api_request(
+    port: int,
+    password: str,
+    method: str,
+    path: str,
+    body: dict[str, object] | None = None,
+) -> object:
+    token = base64.b64encode(f"opencode:{password}".encode()).decode("ascii")
+    headers = {"Authorization": f"Basic {token}", "Content-Type": "application/json"}
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, headers=headers, method=method)
+    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - Loopback URL.
+        raw = response.read()
+    return json.loads(raw) if raw else None
+
+
+def _command_descriptions() -> dict[str, str]:
+    descriptions: dict[str, str] = {}
+    for path in sorted((REPO_ROOT / "commands").glob("*.md")):
+        data, _ = validators.parse_frontmatter(path.read_text(encoding="utf-8"))
+        if data is None or not data.get("description"):
+            msg = f"missing command description: {path}"
+            raise AssertionError(msg)
+        descriptions[path.stem] = data["description"]
+    return descriptions
+
+
+def _listed_commands(port: int, password: str, expected: tuple[str, ...]) -> dict[str, str]:
+    deadline = time.monotonic() + 15
+    listed: dict[str, str] = {}
+    while time.monotonic() < deadline:
+        payload = _json_object(_api_request(port, password, "GET", "/api/command"))
+        data = payload.get("data")
+        if isinstance(data, list):
+            listed = {}
+            for item in data:
+                entry = _json_object(item)
+                name = entry.get("name")
+                if isinstance(name, str):
+                    description = entry.get("description")
+                    listed[name] = description if isinstance(description, str) else ""
+            if all(name in listed for name in expected):
+                return listed
+        time.sleep(0.1)
+    msg = f"commands did not appear before timeout: {expected}; found {sorted(listed)}"
+    raise AssertionError(msg)
 
 
 class DeliveryTests(unittest.TestCase):
@@ -302,6 +377,97 @@ class DeliveryTests(unittest.TestCase):
             any('<skill_content name="private-check">' in text and "PRIVATE_SKILL_MARKER" in text for text in texts),
             "explicitly requested user-only skill was not loaded",
         )
+
+    def test_developer_commands_discovered_and_invoked(self) -> None:
+        """Discover every developer command and expand arguments through the command API."""
+        descriptions = _command_descriptions()
+        self.assertTrue(descriptions)
+        captured: list[object] = []
+
+        def respond(messages: object) -> list[Call]:
+            captured.append(messages)
+            return []
+
+        with scripted_provider(respond) as provider:
+            config_dir = self.home / ".config/opencode"
+            (config_dir / "opencode.json").write_text(json.dumps(provider.config), encoding="utf-8")
+            temp = self.home / "tmp"
+            temp.mkdir(exist_ok=True)
+            password = secrets.token_urlsafe(16)
+            port = _free_port()
+            env = _command_env(
+                self.home,
+                include_provider_env=False,
+                extra={"TMPDIR": str(temp), "OPENCODE_SERVER_PASSWORD": password, **provider.env},
+            )
+            process = subprocess.Popen(  # noqa: S603 - Fixed local server in a disposable fixture.
+                ["opencode", "serve", "--hostname", "127.0.0.1", "--port", str(port)],  # noqa: S607
+                cwd=str(self.project),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            output: queue.Queue[str | None] = queue.Queue()
+            try:
+                if process.stdout is None:
+                    msg = "server stdout is unavailable"
+                    raise TypeError(msg)
+                threading.Thread(target=_read_lines, args=(process.stdout, output), daemon=True).start()
+                _wait_for_server(process, output, timeout=30)
+                listed = _listed_commands(port, password, tuple(descriptions))
+                self.assertEqual(descriptions, {name: listed[name] for name in descriptions})
+
+                for index, name in enumerate(descriptions):
+                    session_payload = _api_request(
+                        port,
+                        password,
+                        "POST",
+                        "/api/session",
+                        {
+                            "agent": "build",
+                            "model": {"providerID": "probe", "id": provider.model},
+                            "title": name,
+                        },
+                    )
+                    session_data = _json_object(_json_object(session_payload).get("data"))
+                    session_id = session_data.get("id")
+                    if not isinstance(session_id, str):
+                        msg = f"session response has no id for {name}"
+                        raise TypeError(msg)
+                    argument = f"Sample argument for {name}"
+                    _api_request(
+                        port,
+                        password,
+                        "POST",
+                        f"/api/session/{session_id}/command",
+                        {"name": name, "text": argument},
+                    )
+                    _api_request(port, password, "POST", f"/api/experimental/session/{session_id}/wait")
+                    self.assertEqual(index + 1, len(captured), f"provider was not called for {name}")
+                    messages = captured[-1]
+                    if not isinstance(messages, list):
+                        msg = "provider messages must be a list"
+                        raise TypeError(msg)
+                    user_texts = [
+                        message["content"]
+                        for message in messages
+                        if isinstance(message, dict)
+                        and message.get("role") == "user"
+                        and isinstance(message.get("content"), str)
+                    ]
+                    self.assertEqual(1, len(user_texts), f"unexpected user messages for {name}")
+                    self.assertIn(argument, user_texts[0])
+                    self.assertNotIn("$ARGUMENTS", user_texts[0])
+                    session_state = _json_object(
+                        _json_object(_api_request(port, password, "GET", f"/api/session/{session_id}")).get("data")
+                    )
+                    self.assertEqual("plan", session_state.get("agent"), f"wrong agent selected for {name}")
+            finally:
+                _stop_process(process)
+                if process.stdout is not None:
+                    with contextlib.suppress(OSError):
+                        process.stdout.close()
 
     def test_inherited_duplicate_detected(self) -> None:
         """An independent project instruction can add another copy to a session."""

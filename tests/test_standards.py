@@ -13,6 +13,16 @@ class FrontmatterTests(unittest.TestCase):
     def test_command_and_skill_frontmatter(self) -> None:
         self.assertEqual([], validators.frontmatter_errors())
 
+    def test_command_requires_arguments_and_manual_invocation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            commands = root / "commands"
+            commands.mkdir()
+            (commands / "cmd.md").write_text("---\ndescription: C.\nagent: plan\n---\nbody\n", encoding="utf-8")
+            errors = validators.frontmatter_errors(root)
+            self.assertTrue(any("disable-model-invocation" in error for error in errors), errors)
+            self.assertTrue(any("$ARGUMENTS" in error for error in errors), errors)
+
 
 class MarkdownStructureTests(unittest.TestCase):
     def test_encoding_fences_and_headings(self) -> None:

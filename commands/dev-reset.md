@@ -6,6 +6,10 @@ disable-model-invocation: true
 
 STOP. Do not continue your current approach.
 
+User-supplied context for the reset, if any:
+
+$ARGUMENTS
+
 You are looping or have hit a wall. This is a signal your mental model is wrong, not that you need to try harder.
 
 Do the following in order:

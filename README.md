@@ -61,16 +61,19 @@ Runtime verification outside OpenCode is deferred until those agents are availab
 
 | Agent | Commands and invocation | Metadata handling | Skills |
 | --- | --- | --- | --- |
-| OpenCode V2 2.6.7 | `~/.config/opencode/commands/dev-*.md`; invoke `/dev-* [arguments]` | `description` shown; `agent: plan` selects the plan agent; `$ARGUMENTS` expands. `disable-model-invocation` is a native skill flag, not a documented command field | `~/.agents/skills`; scripted tests verify visibility and explicit loading |
+| OpenCode V2 2.6.7 | `~/.config/opencode/commands/dev-*.md`; invoke `/dev-* [arguments]`; nested `commands/<path>.md` maps to `/<path>` | `description` shown; `agent: plan` selects the plan agent; `$ARGUMENTS` expands. `disable-model-invocation` is a native skill flag, not a documented command field (ignored by this loader) | `~/.agents/skills`; scripted tests verify visibility and explicit loading |
 | Claude Code | `~/.claude/commands/dev-*.md` legacy commands; invoke `/dev-* [arguments]` | `description`, `$ARGUMENTS`, and `disable-model-invocation` supported; `agent` applies only with `context: fork`, so plan selection is not applied | `~/.claude/skills`; invocation and frontmatter per [documentation](https://code.claude.com/docs/en/skills) reviewed, runtime unverified |
 | Codex | `~/.codex/prompts/dev-*.md` deprecated custom prompts; invoke `/prompts:dev-* [arguments]` | `description` and `$ARGUMENTS` supported; `agent` ignored; explicit slash invocation only; restart or open a new session after changes | `~/.agents/skills`; generated `agents/openai.yaml` disables implicit invocation; [documentation](https://learn.chatgpt.com/docs/custom-prompts) and [skills](https://developers.openai.com/codex/skills) reviewed, runtime unverified |
 | Pi | `~/.pi/agent/prompts/dev-*.md` templates; invoke `/dev-* [arguments]` | `description` and `$ARGUMENTS` supported; `agent` ignored; run `/reload` after changes | `~/.agents/skills`; `disable-model-invocation` honored by [loader source](https://github.com/earendil-works/pi/blob/24110871cb139a4a4cfb77fcec32cc6ceb147708/packages/coding-agent/src/core/skills.ts), runtime unverified |
 
-OpenCode and Pi load top-level Markdown prompts only; nested directories are not distributed.
-Claude Code merged custom commands into skills, so `.claude/commands` remains a legacy location;
-the explicit `disable-model-invocation` flag keeps those commands user-triggered. OpenCode
-commands use `agent: plan`; other agents execute the prompt in their current agent because their
-command formats do not select an OpenCode agent ID.
+This installer distributes only top-level `commands/*.md` files; nested source directories are not
+installed. OpenCode natively supports nested command paths, and Claude Code maps `.claude/commands/`
+subdirectories to `:` namespaces; Codex and Pi load top-level prompt files only. Claude Code merged
+custom commands into skills, so `.claude/commands` remains a legacy location. The explicit
+`disable-model-invocation` flag keeps those commands user-triggered there; OpenCode command loading
+ignores that unknown field, and the other agents' command formats do not auto-invoke prompts.
+OpenCode commands use `agent: plan`; other agents execute the prompt in their current agent because
+their command formats do not select an OpenCode agent ID.
 
 ### Release install (recommended)
 
@@ -273,8 +276,9 @@ It checks complete rule text in each request that issues a change, then verifies
 Only system instructions and matching, earlier `read` or `skill` results can supply a standard.
 Missing, altered, duplicate and unexpected standards fail the check.
 It also checks project and nested instruction discovery, `CLAUDE.md` fallback and precedence,
-complete delivery at 32 KiB and 64 KiB, skill visibility and explicit user-only loading, and
-preservation of the built-in prompt against an unconfigured baseline.
+complete delivery at 32 KiB and 64 KiB, skill visibility and explicit user-only loading, developer
+command discovery and argument expansion through OpenCode's command API, and preservation of the
+built-in prompt against an unconfigured baseline.
 The test uses no provider login or inference and supplies no release evidence.
 Offline instruction dry runs for adopted and updated skills are recorded in
 [`benchmarks/skill-dry-runs.md`](benchmarks/skill-dry-runs.md).

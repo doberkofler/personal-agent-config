@@ -91,6 +91,30 @@ def strip_fenced_code(text: str) -> str:
     return "\n".join(out)
 
 
+def _command_frontmatter_errors(rel: Path, data: dict[str, str], body: str) -> list[str]:
+    errors: list[str] = []
+    if not data.get("agent"):
+        errors.append(f"{rel}: frontmatter is missing an 'agent'")
+    if data.get("disable-model-invocation") != "true":
+        errors.append(f"{rel}: command frontmatter is missing 'disable-model-invocation: true'")
+    if "$ARGUMENTS" not in body:
+        errors.append(f"{rel}: command body is missing '$ARGUMENTS'")
+    return errors
+
+
+def _skill_frontmatter_errors(rel: Path, data: dict[str, str]) -> list[str]:
+    errors: list[str] = []
+    expected = rel.parts[1]
+    if data.get("name") != expected:
+        errors.append(f"{rel}: frontmatter name {data.get('name')!r} must match directory {expected!r}")
+    description = data.get("description", "").strip("'\"")
+    if len(description) > DESCRIPTION_MAX_LENGTH:
+        errors.append(f"{rel}: description is {len(description)} characters (limit {DESCRIPTION_MAX_LENGTH})")
+    if data.get("disable-model-invocation") not in (None, "true"):
+        errors.append(f"{rel}: 'disable-model-invocation' must be 'true' when present")
+    return errors
+
+
 def frontmatter_errors(root: Path = REPO_ROOT) -> list[str]:
     """Validate command and skill frontmatter."""
     errors: list[str] = []
@@ -101,7 +125,7 @@ def frontmatter_errors(root: Path = REPO_ROOT) -> list[str]:
         if not (is_command or is_skill):
             continue
 
-        data, _ = parse_frontmatter(path.read_text(encoding="utf-8"))
+        data, body = parse_frontmatter(path.read_text(encoding="utf-8"))
         if data is None:
             errors.append(f"{rel}: missing YAML frontmatter delimited by '---'")
             continue
@@ -109,18 +133,9 @@ def frontmatter_errors(root: Path = REPO_ROOT) -> list[str]:
             errors.append(f"{rel}: frontmatter is missing a 'description'")
 
         if is_command:
-            if not data.get("agent"):
-                errors.append(f"{rel}: frontmatter is missing an 'agent'")
-            continue
-
-        expected = rel.parts[1]
-        if data.get("name") != expected:
-            errors.append(f"{rel}: frontmatter name {data.get('name')!r} must match directory {expected!r}")
-        description = data.get("description", "").strip("'\"")
-        if len(description) > DESCRIPTION_MAX_LENGTH:
-            errors.append(f"{rel}: description is {len(description)} characters (limit {DESCRIPTION_MAX_LENGTH})")
-        if data.get("disable-model-invocation") not in (None, "true"):
-            errors.append(f"{rel}: 'disable-model-invocation' must be 'true' when present")
+            errors.extend(_command_frontmatter_errors(rel, data, body))
+        else:
+            errors.extend(_skill_frontmatter_errors(rel, data))
     return errors
 
 

@@ -6,6 +6,10 @@ disable-model-invocation: true
 
 STOP. Do not answer from memory.
 
+Subject and context to verify, if supplied:
+
+$ARGUMENTS
+
 Your training data is stale. APIs change, bugs get fixed, behaviors shift between versions.
 Assume your knowledge of this library/framework/tool is wrong until verified.
 
