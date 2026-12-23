@@ -300,6 +300,19 @@ class RulesTests(InstallerTestCase):
         self.assertEqual(1, updated.count(BLOCK_BEGIN))
         self.assertEqual(1, updated.count(BLOCK_END))
 
+    def test_global_rules_are_not_limited_by_the_codex_project_budget(self) -> None:
+        self.fx.set_doc("rules.md", "x" * 40000 + "\n")
+        config = self.fx.home / ".codex" / "config.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text("project_doc_max_bytes = 1\n", encoding="utf-8")
+
+        result = self.fx.run("--agent", "codex")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("project_doc_max_bytes", result.stdout)
+        self.assertNotIn("truncate", result.stdout)
+        self.assertEqual("project_doc_max_bytes = 1\n", config.read_text(encoding="utf-8"))
+
     def test_locally_modified_rules_block_is_refused_then_forced(self) -> None:
         self.assertEqual(0, self.fx.run().returncode)
         path = self.fx.rules("opencode")

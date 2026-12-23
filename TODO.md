@@ -37,7 +37,8 @@ reuse the same checks for each agent.
 - [x] Reconcile PL/SQL package headers and block comments with the general comment rules.
   Require `@return` only for functions.
 - [x] Correct the OpenCode `instructions` claim in `PROVENANCE.md` using the supported version's loader.
-- [ ] Verify which Codex files `project_doc_max_bytes` limits. Align the installer warning, tests, and docs.
+- [x] Verify which Codex files `project_doc_max_bytes` limits. Remove the global-size warning;
+  the limit applies only to project instructions.
 
 ## 3. Simplify the rules
 

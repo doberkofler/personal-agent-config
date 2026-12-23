@@ -145,9 +145,6 @@ AGENT_SKILL_TARGETS = {
     "claude": HOME / ".claude" / "skills",
 }
 
-CODEX_DEFAULT_MAX_BYTES = 32768
-CODEX_RECOMMENDED_MAX_BYTES = 65536
-
 
 # ---------------------------------------------------------------------------
 # Repository resolution
@@ -1071,33 +1068,6 @@ def plural(count: int, singular: str, plural_form: str | None = None) -> str:
     return f"{count} {word}"
 
 
-def read_codex_max_bytes(config: Path) -> int:
-    """Read the configured size limit or use the default."""
-    if not config.is_file():
-        return CODEX_DEFAULT_MAX_BYTES
-    for raw in config.read_text(encoding="utf-8").splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if line.startswith("project_doc_max_bytes"):
-            _, _, value = line.partition("=")
-            try:
-                return int(value.strip())
-            except ValueError:
-                return CODEX_DEFAULT_MAX_BYTES
-    return CODEX_DEFAULT_MAX_BYTES
-
-
-def warn_codex_size(body: str) -> None:
-    """Flag rule bodies exceeding the configured byte limit."""
-    path = TARGETS["codex"]["rules"]
-    size = len(body.encode("utf-8"))
-    limit = read_codex_max_bytes(TARGETS["codex"]["config"])
-    if size >= limit:
-        print()
-        print(f"WARNING: {path} is {size} bytes but project_doc_max_bytes={limit}.")
-        print("Codex will truncate instructions. Add this to ~/.codex/config.toml:")
-        print(f"    project_doc_max_bytes = {CODEX_RECOMMENDED_MAX_BYTES}")
-
-
 def warn_opencode_skill_overrides(repo: Path, agents: tuple[str, ...]) -> None:
     """Identify local skills that may shadow distributed ones."""
     if "opencode" not in agents:
@@ -1173,8 +1143,6 @@ def do_sync(*, force: bool, agents: tuple[str, ...], dry_run: bool) -> int:
     if status != 0:
         return status
 
-    if "codex" in agents:
-        warn_codex_size(rules_body(repo))
     print_summary(plan, repo, agents)
     warn_opencode_skill_overrides(repo, agents)
     print(f"\nrecorded {sha} in {MANIFEST_FILE}")

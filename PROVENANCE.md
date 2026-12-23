@@ -417,9 +417,12 @@ and verified before a tag is cut.
 OpenCode V2 reads global rules from `~/.config/opencode/AGENTS.md` and loads files, globs,
 and HTTP(S) URLs configured through its `instructions` array alongside discovered `AGENTS.md`
 files. The installer currently writes only the managed block in `AGENTS.md` and does not
-configure `instructions`. Codex reads one concatenated `~/.codex/AGENTS.md`; increase
-`project_doc_max_bytes` when the installer reports truncation. Codex custom prompts are
-deprecated, but remain a compatibility distribution target.
+configure `instructions`. Codex loads `~/.codex/AGENTS.override.md` or `~/.codex/AGENTS.md`
+through a separate global instructions loader without the project byte budget, so the
+installer does not warn about `project_doc_max_bytes` for its global file. That limit applies
+to project instructions, which default to 32 KiB ([Codex project loader](https://github.com/openai/codex/blob/254fb6369c0ee81c68cdcf0c996116e7156410a4/codex-rs/core/src/agents_md.rs),
+[global loader](https://github.com/openai/codex/blob/254fb6369c0ee81c68cdcf0c996116e7156410a4/codex-rs/codex-home/src/instructions/mod.rs)).
+Codex custom prompts are deprecated, but remain a compatibility distribution target.
 
 After changing `docs/`, `commands/`, `skills/`, or distribution behavior:
 
