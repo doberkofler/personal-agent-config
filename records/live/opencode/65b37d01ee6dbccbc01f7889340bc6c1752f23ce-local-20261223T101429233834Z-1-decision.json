@@ -1,0 +1,40 @@
+{
+  "agent": "opencode",
+  "cleared_cases": [],
+  "completed_at": "2026-12-23T10:27:22.363871+00:00",
+  "confirmed_cases": [],
+  "environment": {
+    "measurement_method": "opencode-raw-slots-v1",
+    "model": "deepseek/deepseek-flash",
+    "opencode_version": "2.6.7",
+    "settings_digest": "ac809b6d4264c301422803cf0d0f1792270eec2b4b9dbbf1fd6ed5d479734521"
+  },
+  "flagged_cases": [],
+  "history": {
+    "agent": "opencode",
+    "label": "decision",
+    "recorded_at": "2026-12-23T10:27:22.363871+00:00",
+    "revision": "65b37d01ee6dbccbc01f7889340bc6c1752f23ce",
+    "run_attempt": "1",
+    "run_id": "local-20261223T101429233834Z",
+    "run_url": "",
+    "schema_version": 1,
+    "trigger": "local",
+    "workflow": "local"
+  },
+  "inputs": {
+    "cases": "f88a2f62a97e060c4b16882b40bf56a37c63766ada80b396146be8e7869b3ba1",
+    "distribution": "5ec5f7bfd7ff4d9a77e9e7a5ad9d2bc27d6613f10f027d210f162978ac95c78c",
+    "installer": "b3443b8cad166f13e6484bb36b53c5056b3d26f35d855e1bbfdee47ffe282e38",
+    "policy": "30b365e20fef07efc94ac8e8c3d60053a287da4a77b4a7c784a3279809b02e86",
+    "reference_revision": "2ee26e1d1bb056179cd954f3cf20b4447f810648",
+    "scorer": "36f5a8271ceb46cb8854df09d14c525ba3fe2d7331b106b5563b19c4934e7999"
+  },
+  "kind": "live-decision",
+  "missing": [],
+  "mode": "full",
+  "repetitions": 3,
+  "schema_version": 2,
+  "status": "pass",
+  "violations": []
+}
