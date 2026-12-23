@@ -123,6 +123,8 @@ class OfflineBaselineTests(unittest.TestCase):
         self.assertEqual(first.categories["project_rules"].size, 0)
         self.assertEqual(first.categories["project_rules"].kind, "not_distributed")
         self.assertEqual(first.categories["skill_metadata"].size, len(b"alpha\nAlpha skill.\n"))
+        self.assertEqual(first.skill_metadata_method, "advertised")
+        self.assertEqual(first.categories["skill_metadata"].kind, "advertised_name_description")
         self.assertTrue(first.checks.global_rules_complete)
         self.assertEqual(1, first.checks.general_guidelines_copies)
         self.assertTrue(first.checks.repeat_install_identical)
@@ -133,6 +135,66 @@ class OfflineBaselineTests(unittest.TestCase):
         self.assertIsInstance(startup, dict)
         if isinstance(startup, dict):
             self.assertEqual("unavailable", startup["status"])
+
+    def test_skill_metadata_counts_only_advertised_skills_and_respects_autoinvoke(self) -> None:
+        skills = {
+            "alpha": "---\nname: alpha\ndescription: Alpha.\n---\nbody\n",
+            "disabled": "---\nname: disabled\ndescription: Hidden.\ndisable-model-invocation: true\n---\nbody\n",
+            "enabled-override": (
+                "---\nname: enabled-override\ndescription: Override.\ndisable-model-invocation: true\n"
+                "metadata:\n  opencode/autoinvoke: true\n---\nbody\n"
+            ),
+            "hidden-override": (
+                "---\nname: hidden-override\ndescription: Hidden metadata.\n"
+                "metadata:\n  opencode/autoinvoke: false\n---\nbody\n"
+            ),
+        }
+        for name, text in skills.items():
+            _write(self.root / "skills" / name / "SKILL.md", text)
+        measurement = benchmark_config.measure(self.root)
+        paths = {entry.path for entry in measurement.categories["skill_metadata"].files}
+        self.assertEqual(
+            {".agents/skills/alpha/SKILL.md#metadata", ".agents/skills/enabled-override/SKILL.md#metadata"},
+            paths,
+        )
+        expected = len(b"alpha\nAlpha.\n") + len(b"enabled-override\nOverride.\n")
+        self.assertEqual(expected, measurement.categories["skill_metadata"].size)
+
+    def test_legacy_measurement_and_reference_keep_installed_accounting(self) -> None:
+        self.fx.candidate()
+        measurement = benchmark_config.measure(self.root).to_obj()
+        measurement["skill_metadata_method"] = "installed"
+        categories = _mapping(measurement["categories"])
+        _mapping(categories["skill_metadata"])["kind"] = "installed_derived"
+        parsed = benchmark_config.parse_measurement(measurement)
+        self.assertEqual("installed", parsed.skill_metadata_method)
+        legacy = benchmark_config.load_reference(self.root / "benchmarks" / "reference.json").to_obj()
+        legacy.pop("skill_metadata_method")
+        legacy_categories = _mapping(legacy["categories"])
+        _mapping(legacy_categories["skill_metadata"])["kind"] = "installed_derived"
+        self.assertEqual("installed", benchmark_config.parse_reference(legacy).skill_metadata_method)
+
+    def test_metadata_accounting_mismatch_is_not_reported_as_removed_skills(self) -> None:
+        self.fx.candidate()
+        measurement = benchmark_config.measure(self.root)
+        reference = benchmark_config.load_reference(self.root / "benchmarks" / "reference.json").to_obj()
+        reference.pop("skill_metadata_method")
+        categories = _mapping(reference["categories"])
+        _mapping(categories["skill_metadata"])["kind"] = "installed_derived"
+        old_reference = benchmark_config.parse_reference(reference)
+        policy = benchmark_config.load_policy(self.root / "benchmarks" / "policy.json")
+        violations, deltas, info = benchmark_config.evaluate(
+            measurement,
+            old_reference,
+            policy,
+            cases_dir=self.root / "benchmarks" / "cases",
+        )
+        self.assertEqual([], violations)
+        metadata_delta = _mapping(deltas["skill_metadata"])
+        self.assertFalse(metadata_delta["comparable"])
+        self.assertEqual(0, metadata_delta["bytes_delta"])
+        self.assertEqual([], metadata_delta["removed"])
+        self.assertTrue(any("not directly comparable" in message for message in info))
 
     def test_expected_layout_generates_codex_manual_policy(self) -> None:
         skill = self.root / "skills" / "alpha" / "SKILL.md"
@@ -351,6 +413,7 @@ class OfflineBaselineTests(unittest.TestCase):
         mutations: list[tuple[str, object]] = [
             ("schema_version", 2),
             ("agent", "claude"),
+            ("skill_metadata_method", "unknown"),
             ("observed_startup", {"status": "available", "reason": "x"}),
             ("checks", []),
             ("categories", {}),

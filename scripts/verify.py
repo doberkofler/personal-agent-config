@@ -23,7 +23,7 @@ META_WIDTH = 18
 SEPARATOR_WIDTH = 58
 CATEGORY_LABELS = (
     ("global_rules", "Global rules"),
-    ("skill_metadata", "Skill metadata"),
+    ("skill_metadata", "Advertised skills"),
     ("project_rules", "Project rules"),
     ("commands", "Commands"),
     ("skill_resources", "Skill resources"),
@@ -168,32 +168,35 @@ def _load_report() -> dict[str, object] | None:
     return _object(loaded)
 
 
-def _benchmark_rows(report: dict[str, object] | None) -> list[tuple[str, int, int]]:
+def _benchmark_rows(report: dict[str, object] | None) -> list[tuple[str, int, str]]:
     if report is None:
         return []
     deltas = _object(report.get("deltas"))
     if deltas is None:
         return []
-    rows: list[tuple[str, int, int]] = []
+    rows: list[tuple[str, int, str]] = []
     for key, label in CATEGORY_LABELS:
         entry = _object(deltas.get(key))
         if entry is None:
             continue
         after = entry.get("bytes_after")
         delta = entry.get("bytes_delta")
-        if isinstance(after, int) and isinstance(delta, int):
-            rows.append((label, after, delta))
+        if not isinstance(after, int):
+            continue
+        if entry.get("comparable") is False:
+            rows.append((label, after, "not comp."))
+        elif isinstance(delta, int):
+            rows.append((label, after, "0" if delta == 0 else f"{delta:+d}"))
     return rows
 
 
-def _print_benchmark_table(rows: list[tuple[str, int, int]], *, color: bool) -> None:
+def _print_benchmark_table(rows: list[tuple[str, int, str]], *, color: bool) -> None:
     print()
     print(_style("OpenCode configuration", "1", enabled=color))
     print("─" * SEPARATOR_WIDTH)
     print(f" {'Category':<20} {'Bytes':>10} {'Delta':>10}   Status")
     mark = _style("✓", "32", enabled=color)
-    for label, after, delta in rows:
-        delta_text = "0" if delta == 0 else f"{delta:+d}"
+    for label, after, delta_text in rows:
         print(f" {label:<20} {after:>10,} {delta_text:>10}   {mark}")
 
 

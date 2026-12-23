@@ -189,9 +189,18 @@ baselines are postponed. Installer tests cover all four agents.
 disposable home, compares it with an independent expected layout, checks required content and
 references, repeats the install, verifies user-owned rules survive, and enforces
 `benchmarks/policy.json` budgets against `benchmarks/reference.json`. The current fixed budget
-is 57,538 bytes for global rules and 2,574 bytes for skill metadata. On-demand commands,
-rule examples and skill resources are reported separately. OpenCode V2.6.7 documents no global `AGENTS.md`
-truncation limit, so file size alone is not treated as truncation.
+is 41,207 bytes for global rules and 2,183 bytes for advertised skill metadata. Advertised
+metadata counts each skill whose name and description OpenCode can show the model: skills with
+`disable-model-invocation: true` are excluded unless `metadata.opencode/autoinvoke: true`
+overrides it. Installed skills and resources remain fully inventoried in `skill_resources`.
+On-demand commands, rule examples and skill resources are reported separately. OpenCode V2.6.7
+documents no global `AGENTS.md` truncation limit, so file size alone is not treated as truncation.
+
+Older offline records used `installed` accounting for all skill metadata (2,574 bytes for 15
+skills). New measurements record `skill_metadata_method: "advertised"` (2,183 bytes for 10
+model-visible skills). Historical records are retained unchanged; trends report the two
+accounting methods separately, and comparisons across methods are marked not comparable rather
+than reported as removed skills.
 
 Git hooks pass the staged or outgoing snapshot and its comparison revision to verification.
 CI also compares against the pull request base or previous remote commit, publishes the report

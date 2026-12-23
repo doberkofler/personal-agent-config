@@ -183,7 +183,7 @@ class HistoryTests(unittest.TestCase):
             reference_revision_path=live_reference,
         )
         self.assertIn("| global_rules bytes | 100 | 120 | 120 |", rendered)
-        self.assertIn("| skill_metadata bytes | 20 | 30 | 30 |", rendered)
+        self.assertIn("| skill_metadata bytes (installed) | 20 | 30 | 30 |", rendered)
         self.assertIn("| live decision | 1234567890ab | pass | fail |", rendered)
         self.assertIn("| probe | flagged | 100 | 120 | 150 | 3 | 2 | 1 |", rendered)
         self.assertIn("1234567890ab", rendered)
@@ -198,6 +198,33 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("n/a", benchmark_history.trends(self.root / "missing", reference_path=broken_reference))
         _write(broken_reference, {"categories": {"global_rules": {"bytes": True}}})
         self.assertIn("n/a", benchmark_history.trends(self.root / "missing", reference_path=broken_reference))
+
+    def test_trends_separate_skill_metadata_accounting_methods(self) -> None:
+        self._record(_offline(), label="pass-installed", recorded_at="2026-12-20T10:00:00+00:00")
+        current = _offline("failed")
+        current_measurement = current["measurement"]
+        if not isinstance(current_measurement, dict):
+            raise TypeError
+        current_measurement["skill_metadata_method"] = "advertised"
+        categories = current_measurement["categories"]
+        if not isinstance(categories, dict) or not isinstance(categories["skill_metadata"], dict):
+            raise TypeError
+        categories["skill_metadata"]["bytes"] = 20
+        self._record(current, label="candidate-advertised", run_id="9", recorded_at="2026-12-21T10:00:00+00:00")
+        reference = self.root / "reference.json"
+        _write(
+            reference,
+            {
+                "skill_metadata_method": "advertised",
+                "categories": {
+                    "global_rules": {"bytes": 100},
+                    "skill_metadata": {"bytes": 20},
+                },
+            },
+        )
+        rendered = benchmark_history.trends(self.history, reference_path=reference)
+        self.assertIn("| skill_metadata bytes (installed) | n/a | 30 | n/a |", rendered)
+        self.assertIn("| skill_metadata bytes (advertised) | 20 | n/a | 20 |", rendered)
 
     def test_model_upgrade_preserves_prior_history(self) -> None:
         old = _decision("pass")

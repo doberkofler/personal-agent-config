@@ -253,6 +253,47 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(_builtin_prompt(self.system), expected)
         self.assertLess(len(expected), self.system.index("Instructions from: "))
 
+    def test_skill_visibility_and_explicit_invocation(self) -> None:
+        """Advertise only model-visible skills while allowing explicit user invocation."""
+        skills = self.home / ".agents/skills"
+        cases = {
+            "private-check": (
+                "---\nname: private-check\ndescription: Private marker.\ndisable-model-invocation: true\n"
+                "---\n\nPRIVATE_SKILL_MARKER\n"
+            ),
+            "override-visible": (
+                "---\nname: override-visible\ndescription: Override visible.\ndisable-model-invocation: true\n"
+                "metadata:\n  opencode/autoinvoke: true\n---\n\nbody\n"
+            ),
+            "override-hidden": (
+                "---\nname: override-hidden\ndescription: Override hidden.\n"
+                "metadata:\n  opencode/autoinvoke: false\n---\n\nbody\n"
+            ),
+        }
+        for name, text in cases.items():
+            directory = skills / name
+            directory.mkdir(parents=True)
+            (directory / "SKILL.md").write_text(text, encoding="utf-8")
+        requests: list[object] = []
+
+        def respond(messages: object) -> list[Call]:
+            requests.append(messages)
+            return [("skill", {"id": "private-check"})] if len(requests) == 1 else []
+
+        run_script(self.home, self.project, respond, prompt="@private-check Make the fixture change.")
+        self.assertEqual(2, len(requests))
+        system = _system_text(requests[0])
+        for hidden in ("handoff", "retro", "grill-me", "grill-with-docs", "wait-what", "private-check"):
+            self.assertNotIn(f"<id>{hidden}</id>", system)
+        self.assertIn("<id>override-visible</id>", system)
+        self.assertNotIn("<id>override-hidden</id>", system)
+        self.assertIn("<id>tdd</id>", system)
+        texts = _message_texts(requests[1])
+        self.assertTrue(
+            any('<skill_content name="private-check">' in text and "PRIVATE_SKILL_MARKER" in text for text in texts),
+            "explicitly requested user-only skill was not loaded",
+        )
+
     def test_inherited_duplicate_detected(self) -> None:
         """An independent project instruction can add another copy to a session."""
         (self.project / TS).write_text(self.documents[TS], encoding="utf-8")

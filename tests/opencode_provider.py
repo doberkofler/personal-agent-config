@@ -71,7 +71,14 @@ def _handler(respond: Respond, errors: list[Exception], token: str) -> type[Base
     return Handler
 
 
-def run_script(home: Path, project: Path, respond: Respond, *, patch: bool = False) -> None:
+def run_script(
+    home: Path,
+    project: Path,
+    respond: Respond,
+    *,
+    patch: bool = False,
+    prompt: str = "Make the fixture change.",
+) -> None:
     """Run a bounded private session in a disposable home without auto-approval."""
     # This local alias makes OpenCode expose the patch tool instead of edit/write.
     model = "gpt-5.3-codex" if patch else "scripted"
@@ -125,7 +132,7 @@ def run_script(home: Path, project: Path, respond: Respond, *, patch: bool = Fal
                     "--archived",
                     "--title",
                     "Delivery check",
-                    "Make the fixture change.",
+                    prompt,
                 ],
                 cwd=project,
                 env=env,

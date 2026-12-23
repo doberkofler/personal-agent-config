@@ -231,9 +231,14 @@ def _global_size(record_obj: JsonObject) -> int | None:
     return size if isinstance(size, int) and not isinstance(size, bool) else None
 
 
-def _skill_metadata_size(record_obj: JsonObject) -> int | None:
+def _skill_metadata_method(container: JsonObject) -> str:
+    method = container.get("skill_metadata_method")
+    return method if isinstance(method, str) and method in ("installed", "advertised") else "installed"
+
+
+def _skill_metadata_size(record_obj: JsonObject, method: str) -> int | None:
     measurement = record_obj.get("measurement")
-    if not isinstance(measurement, dict):
+    if not isinstance(measurement, dict) or _skill_metadata_method(measurement) != method:
         return None
     categories = measurement.get("categories")
     if not isinstance(categories, dict):
@@ -245,26 +250,52 @@ def _skill_metadata_size(record_obj: JsonObject) -> int | None:
     return size if isinstance(size, int) and not isinstance(size, bool) else None
 
 
-def _reference_sizes(reference_path: Path | None) -> tuple[int | None, int | None]:
+def _reference_sizes(reference_path: Path | None) -> tuple[int | None, int | None, str]:
     if reference_path is None or not reference_path.is_file():
-        return None, None
+        return None, None, "installed"
     try:
         obj = _read_json(reference_path)
     except HistoryError:
-        return None, None
+        return None, None, "installed"
     categories = obj.get("categories")
     if not isinstance(categories, dict):
-        return None, None
+        return None, None, "installed"
     result: list[int | None] = []
     for name in ("global_rules", "skill_metadata"):
         category = categories.get(name)
         size = category.get("bytes") if isinstance(category, dict) else None
         result.append(size if isinstance(size, int) and not isinstance(size, bool) else None)
-    return result[0], result[1]
+    return result[0], result[1], _skill_metadata_method(obj)
 
 
 def _cell(value: object) -> str:
     return "n/a" if value is None else str(value)
+
+
+def _metadata_trend_rows(
+    offline_pass: JsonObject | None,
+    offline_last: JsonObject | None,
+    ref_metadata: int | None,
+    ref_method: str,
+) -> list[str]:
+    methods = {ref_method}
+    for record_obj in (offline_pass, offline_last):
+        if record_obj is not None:
+            measurement = record_obj.get("measurement")
+            if isinstance(measurement, dict):
+                methods.add(_skill_metadata_method(measurement))
+    rows: list[str] = []
+    for method in sorted(methods):
+        reference_value = ref_metadata if ref_method == method else None
+        pass_value = _skill_metadata_size(offline_pass or {}, method)
+        last_value = _skill_metadata_size(offline_last or {}, method)
+        if reference_value is None and pass_value is None and last_value is None:
+            continue
+        rows.append(
+            f"| skill_metadata bytes ({method}) | {_cell(reference_value)} | "
+            f"{_cell(pass_value)} | {_cell(last_value)} |"
+        )
+    return rows or ["| skill_metadata bytes (installed) | n/a | n/a | n/a |"]
 
 
 def trends(
@@ -278,22 +309,19 @@ def trends(
     offline = [item for item in records if item.get("kind") == "offline-record"]
     offline_last = _latest(offline, _always)
     offline_pass = _latest(offline, lambda item: item.get("status") == "passed")
-    ref_global, ref_metadata = _reference_sizes(reference_path)
+    ref_global, ref_metadata, ref_method = _reference_sizes(reference_path)
     global_row = (
         f"| global_rules bytes | {_cell(ref_global)} | {_cell(_global_size(offline_pass or {}))} | "
         f"{_cell(_global_size(offline_last or {}))} |"
     )
-    metadata_row = (
-        f"| skill_metadata bytes | {_cell(ref_metadata)} | {_cell(_skill_metadata_size(offline_pass or {}))} | "
-        f"{_cell(_skill_metadata_size(offline_last or {}))} |"
-    )
+    metadata_rows = _metadata_trend_rows(offline_pass, offline_last, ref_metadata, ref_method)
     lines = [
         "# OpenCode baseline trends",
         "",
         "| Metric | Approved reference | Last successful | Candidate |",
         "| --- | ---: | ---: | ---: |",
         global_row,
-        metadata_row,
+        *metadata_rows,
     ]
     decisions = [item for item in records if item.get("kind") == "live-decision"]
     latest_decision = _latest(decisions, _always)

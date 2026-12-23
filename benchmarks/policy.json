@@ -5,8 +5,8 @@
     "skill_metadata"
   ],
   "budgets": {
-    "global_rules": 57538,
-    "skill_metadata": 2574
+    "global_rules": 41207,
+    "skill_metadata": 2183
   },
   "live": {
     "min_pass_repetitions": 2,

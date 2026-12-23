@@ -22,6 +22,11 @@ from pathlib import Path
 from typing import NoReturn
 
 SCHEMA_VERSION = 1
+LEGACY_SKILL_METADATA_METHOD = "installed"
+SKILL_METADATA_METHOD = "advertised"
+SKILL_METADATA_METHODS = (LEGACY_SKILL_METADATA_METHOD, SKILL_METADATA_METHOD)
+LEGACY_SKILL_METADATA_KIND = "installed_derived"
+SKILL_METADATA_KIND = "advertised_name_description"
 AGENT = "opencode"
 AGENT_STATUS = {
     "opencode": "measured",
@@ -136,6 +141,7 @@ class Measurement:
 
     source_revision: str
     fixture_digest: str
+    skill_metadata_method: str
     categories: dict[str, CategoryMetric]
     checks: Checks
 
@@ -146,6 +152,7 @@ class Measurement:
             "agent": AGENT,
             "source_revision": self.source_revision,
             "fixture_digest": self.fixture_digest,
+            "skill_metadata_method": self.skill_metadata_method,
             "observed_startup": {
                 "status": "unavailable",
                 "reason": "Offline checks measure installed files; live sessions measure startup tokens and discovery.",
@@ -230,6 +237,7 @@ class Reference:
 
     source_revision: str
     fixture_digest: str
+    skill_metadata_method: str
     expected_files: tuple[str, ...]
     categories: dict[str, CategoryMetric]
     reason: str
@@ -242,6 +250,7 @@ class Reference:
             "agent": AGENT,
             "source_revision": self.source_revision,
             "fixture_digest": self.fixture_digest,
+            "skill_metadata_method": self.skill_metadata_method,
             "expected_files": list(self.expected_files),
             "affected_agents": [AGENT],
             "reason": self.reason,
@@ -361,6 +370,19 @@ def _parse_categories(value: object, name: str) -> dict[str, CategoryMetric]:
     return {category: _parse_category(obj[category], f"{name}.{category}") for category in CATEGORIES}
 
 
+def _skill_metadata_method(value: object, name: str) -> str:
+    method = _string(value, name)
+    if method not in SKILL_METADATA_METHODS:
+        _fail(f"{name} must be one of: {', '.join(SKILL_METADATA_METHODS)}")
+    return method
+
+
+def _validate_skill_metadata_method(method: str, categories: dict[str, CategoryMetric], name: str) -> None:
+    expected_kind = SKILL_METADATA_KIND if method == SKILL_METADATA_METHOD else LEGACY_SKILL_METADATA_KIND
+    if categories["skill_metadata"].kind != expected_kind:
+        _fail(f"{name}.categories.skill_metadata.kind must be {expected_kind} for {method} accounting")
+
+
 def parse_measurement(value: object) -> Measurement:
     """Validate a measurement supplied from storage or another process."""
     obj = _object(value, "measurement")
@@ -368,6 +390,10 @@ def parse_measurement(value: object) -> Measurement:
         _fail("measurement.schema_version is unsupported")
     if obj.get("agent") != AGENT:
         _fail("measurement.agent must be opencode")
+    method = _skill_metadata_method(
+        obj.get("skill_metadata_method", LEGACY_SKILL_METADATA_METHOD),
+        "measurement.skill_metadata_method",
+    )
     observed = _object(obj.get("observed_startup"), "measurement.observed_startup")
     if observed.get("status") != "unavailable" or not _string(observed.get("reason"), "observed_startup.reason"):
         _fail("measurement.observed_startup must explicitly mark offline observations unavailable")
@@ -386,10 +412,13 @@ def parse_measurement(value: object) -> Measurement:
         ),
         user_content_preserved=_boolean(checks_obj.get("user_content_preserved"), "checks.user_content_preserved"),
     )
+    categories = _parse_categories(obj.get("categories"), "measurement.categories")
+    _validate_skill_metadata_method(method, categories, "measurement")
     return Measurement(
         source_revision=_string(obj.get("source_revision"), "measurement.source_revision"),
         fixture_digest=_digest_text(obj.get("fixture_digest"), "measurement.fixture_digest"),
-        categories=_parse_categories(obj.get("categories"), "measurement.categories"),
+        skill_metadata_method=method,
+        categories=categories,
         checks=checks,
     )
 
@@ -446,6 +475,10 @@ def parse_reference(value: object, name: str = "reference") -> Reference:
     obj = _object(value, name)
     if obj.get("schema_version") != SCHEMA_VERSION or obj.get("agent") != AGENT:
         _fail(f"{name} has an unsupported schema or agent")
+    method = _skill_metadata_method(
+        obj.get("skill_metadata_method", LEGACY_SKILL_METADATA_METHOD),
+        f"{name}.skill_metadata_method",
+    )
     expected_files = _strings(obj.get("expected_files"), f"{name}.expected_files")
     raw_categories = _object(obj.get("categories"), f"{name}.categories")
     # Approved references predating optional examples have zero such files.
@@ -453,12 +486,14 @@ def parse_reference(value: object, name: str = "reference") -> Reference:
     if "rule_examples" not in raw_categories:
         raw_categories["rule_examples"] = CategoryMetric("installed_on_demand", (), 0).to_obj()
     categories = _parse_categories(raw_categories, f"{name}.categories")
+    _validate_skill_metadata_method(method, categories, name)
     category_paths = {entry.path for category in categories.values() for entry in category.files}
     if set(expected_files) != category_paths:
         _fail(f"{name}.expected_files must list every categorized file")
     return Reference(
         source_revision=_string(obj.get("source_revision"), f"{name}.source_revision"),
         fixture_digest=_digest_text(obj.get("fixture_digest"), f"{name}.fixture_digest"),
+        skill_metadata_method=method,
         expected_files=expected_files,
         categories=categories,
         reason=_string(obj.get("reason"), f"{name}.reason"),
@@ -593,6 +628,49 @@ def _frontmatter(text: str) -> dict[str, str]:
     return {}
 
 
+def _opencode_boolean(value: str) -> bool | None:
+    normalized = value.split("#", 1)[0].strip().strip("'\"").lower()
+    if normalized in ("true", "yes", "on", "1"):
+        return True
+    if normalized in ("false", "no", "off", "0"):
+        return False
+    return None
+
+
+def _inline_autoinvoke(value: str) -> bool | None:
+    if not value.strip().startswith("{"):
+        return None
+    match = re.search(r"opencode/autoinvoke\s*:\s*([^,}]+)", value)
+    return _opencode_boolean(match.group(1)) if match else None
+
+
+def _skill_is_advertised(text: str) -> bool:
+    """Mirror OpenCode's model-list filtering, including autoinvoke precedence."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return True
+    disabled: bool | None = None
+    autoinvoke: bool | None = None
+    section = ""
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line[:1].isspace():
+            key, separator, value = line.strip().partition(":")
+            if separator and section == "metadata" and key.strip() == "opencode/autoinvoke":
+                autoinvoke = _opencode_boolean(value)
+            continue
+        key, separator, value = line.partition(":")
+        section = key.strip() if separator else ""
+        if section == "disable-model-invocation":
+            disabled = _opencode_boolean(value)
+        elif section == "metadata":
+            autoinvoke = _inline_autoinvoke(value)
+    return autoinvoke if autoinvoke is not None else disabled is not True
+
+
 def _skill_metadata_entries(source: Path) -> dict[str, bytes]:
     entries: dict[str, bytes] = {}
     for skill in sorted((source / "skills").iterdir()):
@@ -601,11 +679,14 @@ def _skill_metadata_entries(source: Path) -> dict[str, bytes]:
         skill_file = skill / "SKILL.md"
         if not skill_file.is_file():
             continue
-        frontmatter = _frontmatter(skill_file.read_text(encoding="utf-8"))
+        text = skill_file.read_text(encoding="utf-8")
+        frontmatter = _frontmatter(text)
         name = frontmatter.get("name", "").strip("'\"")
         description = frontmatter.get("description", "").strip("'\"")
         if not name or not description:
             _fail(f"{skill_file.relative_to(source)} must define name and description")
+        if not _skill_is_advertised(text):
+            continue
         path = f"{SKILL_DIR}/{skill.name}/SKILL.md#metadata"
         entries[path] = f"{name}\n{description}\n".encode()
     return entries
@@ -634,7 +715,7 @@ def _expected_layout(source: Path) -> tuple[dict[str, bytes], dict[str, Category
     return expected, {
         "global_rules": _category("installed", [(GLOBAL_RULES_PATH, expected[GLOBAL_RULES_PATH])]),
         "project_rules": CategoryMetric("not_distributed", (), 0),
-        "skill_metadata": _category("installed_derived", list(metadata.items())),
+        "skill_metadata": _category(SKILL_METADATA_KIND, list(metadata.items())),
         "rule_examples": _category(
             "installed_on_demand",
             [(path, data) for path, data in expected.items() if path.startswith(f"{EXAMPLE_DIR}/")],
@@ -785,6 +866,7 @@ def measure(root: Path = ROOT) -> Measurement:
         return Measurement(
             source_revision=_source_revision(root),
             fixture_digest=_fixture_digest(source),
+            skill_metadata_method=SKILL_METADATA_METHOD,
             categories=actual_categories,
             checks=checks,
         )
@@ -799,15 +881,16 @@ def _measure_categories(snapshot: dict[str, bytes]) -> dict[str, CategoryMetric]
     for path, data in skill_entries:
         if not path.endswith("/SKILL.md"):
             continue
-        frontmatter = _frontmatter(data.decode("utf-8", errors="replace"))
+        text = data.decode("utf-8", errors="replace")
+        frontmatter = _frontmatter(text)
         name = frontmatter.get("name", "").strip("'\"")
         description = frontmatter.get("description", "").strip("'\"")
-        if name and description:
+        if name and description and _skill_is_advertised(text):
             metadata.append((f"{path}#metadata", f"{name}\n{description}\n".encode()))
     return {
         "global_rules": _category("installed", global_entries),
         "project_rules": CategoryMetric("not_distributed", (), 0),
-        "skill_metadata": _category("installed_derived", metadata),
+        "skill_metadata": _category(SKILL_METADATA_KIND, metadata),
         "rule_examples": _category(
             "installed_on_demand",
             [(path, data) for path, data in snapshot.items() if path.startswith(f"{EXAMPLE_DIR}/")],
@@ -942,6 +1025,19 @@ def _deltas(current: Measurement, reference: Reference) -> dict[str, JsonObject]
     for name in CATEGORIES:
         now = current.categories[name]
         before = reference.categories[name]
+        if name == "skill_metadata" and current.skill_metadata_method != reference.skill_metadata_method:
+            result[name] = {
+                "bytes_before": before.size,
+                "bytes_after": now.size,
+                "bytes_delta": 0,
+                "added": [],
+                "removed": [],
+                "changed": [],
+                "accounting_before": reference.skill_metadata_method,
+                "accounting_after": current.skill_metadata_method,
+                "comparable": False,
+            }
+            continue
         now_files, before_files = _file_map(now), _file_map(before)
         paths = sorted(set(now_files) | set(before_files))
         added: list[str] = []
@@ -961,6 +1057,7 @@ def _deltas(current: Measurement, reference: Reference) -> dict[str, JsonObject]
             "added": added,
             "removed": removed,
             "changed": changed,
+            "comparable": True,
         }
     return result
 
@@ -1110,7 +1207,14 @@ def evaluate(
                 "message": f"live cases do not match policy; missing={missing}, extra={extra}",
             }
         )
-    return violations, _deltas(measurement, reference), []
+    info: list[str] = []
+    if measurement.skill_metadata_method != reference.skill_metadata_method:
+        info.append(
+            "skill_metadata accounting changed from "
+            f"{reference.skill_metadata_method} to {measurement.skill_metadata_method}; "
+            "counts are not directly comparable"
+        )
+    return violations, _deltas(measurement, reference), info
 
 
 def _delta_lines(deltas: object) -> list[str]:
@@ -1125,6 +1229,11 @@ def _delta_lines(deltas: object) -> list[str]:
     for name in CATEGORIES:
         entry = deltas.get(name)
         if isinstance(entry, dict):
+            if entry.get("comparable") is False:
+                lines.append(
+                    f"| {name} | {entry['bytes_before']} | {entry['bytes_after']} | not comparable | — | — | — |"
+                )
+                continue
             lines.append(
                 f"| {name} | {entry['bytes_before']} | {entry['bytes_after']} | {entry['bytes_delta']:+d} | "
                 f"{len(entry['added'])} | {len(entry['removed'])} | {len(entry['changed'])} |"
@@ -1153,6 +1262,8 @@ def _case_lines(value: object) -> list[str]:
 
 def _report_markdown(report: JsonObject) -> str:
     status = str(report.get("status", "failed")).upper()
+    measurement = report.get("measurement")
+    method = measurement.get("skill_metadata_method", "unavailable") if isinstance(measurement, dict) else "unavailable"
     lines = [
         f"# OpenCode baseline report — {status}",
         "",
@@ -1161,6 +1272,7 @@ def _report_markdown(report: JsonObject) -> str:
         f"- Commit: `{report.get('commit') or 'unknown'}`",
         f"- Comparison revision: `{report.get('comparison_revision') or 'not requested'}`",
         f"- Workflow run: {report.get('run_url') or 'local'}",
+        f"- Skill metadata accounting: `{method}`",
         *_case_lines(report.get("live_cases")),
         "",
         *_delta_lines(report.get("deltas")),
@@ -1329,6 +1441,7 @@ def candidate(
     reference = Reference(
         source_revision=measurement.source_revision,
         fixture_digest=measurement.fixture_digest,
+        skill_metadata_method=measurement.skill_metadata_method,
         expected_files=tuple(path_set),
         categories=measurement.categories,
         reason=reason,
