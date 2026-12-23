@@ -53,6 +53,25 @@ Requires `git` and Python 3.
 Installer sync and check operations report shadowing override files without modifying them.
 OpenCode discovery follows its [instructions documentation](https://opencode.ai/docs/rules).
 
+### Command and skill compatibility
+
+All four commands use `$ARGUMENTS` for their complete argument string and
+`disable-model-invocation: true` so user-triggered workflows are not invoked automatically.
+Runtime verification outside OpenCode is deferred until those agents are available.
+
+| Agent | Commands and invocation | Metadata handling | Skills |
+| --- | --- | --- | --- |
+| OpenCode V2 2.6.7 | `~/.config/opencode/commands/dev-*.md`; invoke `/dev-* [arguments]` | `description` shown; `agent: plan` selects the plan agent; `$ARGUMENTS` expands. `disable-model-invocation` is a native skill flag, not a documented command field | `~/.agents/skills`; scripted tests verify visibility and explicit loading |
+| Claude Code | `~/.claude/commands/dev-*.md` legacy commands; invoke `/dev-* [arguments]` | `description`, `$ARGUMENTS`, and `disable-model-invocation` supported; `agent` applies only with `context: fork`, so plan selection is not applied | `~/.claude/skills`; invocation and frontmatter per [documentation](https://code.claude.com/docs/en/skills) reviewed, runtime unverified |
+| Codex | `~/.codex/prompts/dev-*.md` deprecated custom prompts; invoke `/prompts:dev-* [arguments]` | `description` and `$ARGUMENTS` supported; `agent` ignored; explicit slash invocation only; restart or open a new session after changes | `~/.agents/skills`; generated `agents/openai.yaml` disables implicit invocation; [documentation](https://learn.chatgpt.com/docs/custom-prompts) and [skills](https://developers.openai.com/codex/skills) reviewed, runtime unverified |
+| Pi | `~/.pi/agent/prompts/dev-*.md` templates; invoke `/dev-* [arguments]` | `description` and `$ARGUMENTS` supported; `agent` ignored; run `/reload` after changes | `~/.agents/skills`; `disable-model-invocation` honored by [loader source](https://github.com/earendil-works/pi/blob/24110871cb139a4a4cfb77fcec32cc6ceb147708/packages/coding-agent/src/core/skills.ts), runtime unverified |
+
+OpenCode and Pi load top-level Markdown prompts only; nested directories are not distributed.
+Claude Code merged custom commands into skills, so `.claude/commands` remains a legacy location;
+the explicit `disable-model-invocation` flag keeps those commands user-triggered. OpenCode
+commands use `agent: plan`; other agents execute the prompt in their current agent because their
+command formats do not select an OpenCode agent ID.
+
 ### Release install (recommended)
 
 Every release publishes a source archive and its SHA-256 checksum under

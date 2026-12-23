@@ -345,8 +345,10 @@ Running `python3 sync_ai_rules.py`:
   `policy.allow_implicit_invocation: false` in `~/.agents/skills/` only, so Codex
   preserves the manual-only invocation policy without storing a second source copy;
   existing user-owned sidecars are never adopted or overwritten;
-- copies each command to every agent's command directory, and reports matching native
-  OpenCode skills under `~/.config/opencode/skills/` that override shared copies;
+- copies each command to every agent's command directory, preserves its description,
+  `$ARGUMENTS`, and explicit user-invocation flag, and reports matching native OpenCode
+  skills under `~/.config/opencode/skills/` that override shared copies. Agent selection via
+  `agent: plan` is OpenCode-specific; unsupported frontmatter is ignored by other loaders;
 - records every managed file and rules block, with its SHA-256, in
   `~/.ai-rules/manifest.json`, alongside the installed repository commit.
 

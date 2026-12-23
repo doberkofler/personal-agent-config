@@ -1,6 +1,7 @@
 ---
-description: A formalized epistemic reset protocol that halts iterative drift, surfaces flawed assumptions, enforces requirement re-grounding, and biases toward minimal viable correctness before proceeding.
+description: Reset a stalled approach, re-ground requirements, and propose a minimal new path.
 agent: plan
+disable-model-invocation: true
 ---
 
 STOP. Do not continue your current approach.
