@@ -1,0 +1,400 @@
+{
+  "agent": "opencode",
+  "commit": "20a19f9f669b684ba5f496a33cc0b78d63c83669",
+  "comparison_revision": "38cd91fb73b1775b92b0bee70a1a1ed22a18f22a",
+  "deltas": {
+    "commands": {
+      "added": [],
+      "bytes_after": 16462,
+      "bytes_before": 16462,
+      "bytes_delta": 0,
+      "changed": [],
+      "comparable": true,
+      "removed": []
+    },
+    "global_rules": {
+      "added": [],
+      "bytes_after": 41207,
+      "bytes_before": 41207,
+      "bytes_delta": 0,
+      "changed": [],
+      "comparable": true,
+      "removed": []
+    },
+    "project_rules": {
+      "added": [],
+      "bytes_after": 0,
+      "bytes_before": 0,
+      "bytes_delta": 0,
+      "changed": [],
+      "comparable": true,
+      "removed": []
+    },
+    "rule_examples": {
+      "added": [],
+      "bytes_after": 9367,
+      "bytes_before": 9367,
+      "bytes_delta": 0,
+      "changed": [],
+      "comparable": true,
+      "removed": []
+    },
+    "skill_metadata": {
+      "added": [],
+      "bytes_after": 2183,
+      "bytes_before": 2183,
+      "bytes_delta": 0,
+      "changed": [],
+      "comparable": true,
+      "removed": []
+    },
+    "skill_resources": {
+      "added": [],
+      "bytes_after": 109355,
+      "bytes_before": 109355,
+      "bytes_delta": 0,
+      "changed": [],
+      "comparable": true,
+      "removed": []
+    }
+  },
+  "history": {
+    "agent": "opencode",
+    "label": "offline",
+    "recorded_at": "2026-12-23T10:37:52.715527+00:00",
+    "revision": "20a19f9f669b684ba5f496a33cc0b78d63c83669",
+    "run_attempt": "1",
+    "run_id": "51311071585",
+    "run_url": "https://github.com/doberkofler/personal-agent-config/actions/runs/51311071585",
+    "schema_version": 1,
+    "trigger": "push",
+    "workflow": "CI"
+  },
+  "kind": "offline-record",
+  "measurement": {
+    "agent": "opencode",
+    "categories": {
+      "commands": {
+        "bytes": 16462,
+        "files": [
+          {
+            "bytes": 9637,
+            "path": ".config/opencode/commands/dev-decompose.md",
+            "sha256": "36f90351468837f4a5c41d55dd8f29eb4637a2c449d144394161debd1e22adb2"
+          },
+          {
+            "bytes": 3312,
+            "path": ".config/opencode/commands/dev-find-reinventions.md",
+            "sha256": "dffc5bc327bf6df3f00ef08106dbc1fdd57802f185651d0e97a142448c51347f"
+          },
+          {
+            "bytes": 1318,
+            "path": ".config/opencode/commands/dev-reset.md",
+            "sha256": "917559b5693590fca41f67d78efe547914fa1d78d4480673cfbc64d3af679c01"
+          },
+          {
+            "bytes": 2195,
+            "path": ".config/opencode/commands/dev-verimode.md",
+            "sha256": "36083c2b8b8c1ab5fdac78707678f10473b04a63d15bbab9bbc6441880e0c7f5"
+          }
+        ],
+        "kind": "installed_on_demand"
+      },
+      "global_rules": {
+        "bytes": 41207,
+        "files": [
+          {
+            "bytes": 41207,
+            "path": ".config/opencode/AGENTS.md",
+            "sha256": "87c1e9e340314518aa830ae6e16d8b2842d14d14cce06baffaa14269892190f1"
+          }
+        ],
+        "kind": "installed"
+      },
+      "project_rules": {
+        "bytes": 0,
+        "files": [],
+        "kind": "not_distributed"
+      },
+      "rule_examples": {
+        "bytes": 9367,
+        "files": [
+          {
+            "bytes": 5312,
+            "path": ".config/opencode/rule-examples/sql-plsql.md",
+            "sha256": "bec4cc6b63a2477ff636d6d1df04ba20957fcd15094e68c7295c9e4fdfd890e8"
+          },
+          {
+            "bytes": 4055,
+            "path": ".config/opencode/rule-examples/typescript.md",
+            "sha256": "91dcce5f9023c4b5ce5241fd2d15146d5a3f12b24b5c7c79844c31f28df76a0b"
+          }
+        ],
+        "kind": "installed_on_demand"
+      },
+      "skill_metadata": {
+        "bytes": 2183,
+        "files": [
+          {
+            "bytes": 227,
+            "path": ".agents/skills/code-review/SKILL.md#metadata",
+            "sha256": "085d77bba395e25c92f56777f5321d507cda85d0c68e75437e1964e564757cd0"
+          },
+          {
+            "bytes": 282,
+            "path": ".agents/skills/codebase-design/SKILL.md#metadata",
+            "sha256": "b5ca1c4ccb56a1c028b5f6fb68b100bf99348d0f6549093e29251ef03b821932"
+          },
+          {
+            "bytes": 173,
+            "path": ".agents/skills/diagnosing-bugs/SKILL.md#metadata",
+            "sha256": "cf369913d52836ac5412feef131babf21c17fe62580c417050db2e701f49430c"
+          },
+          {
+            "bytes": 167,
+            "path": ".agents/skills/domain-modeling/SKILL.md#metadata",
+            "sha256": "72419c056e723be3370f793931f244c40dff46082d3b4b689882e9581309dff1"
+          },
+          {
+            "bytes": 162,
+            "path": ".agents/skills/grilling/SKILL.md#metadata",
+            "sha256": "df1238d5b045e6df2bc2cb205e7bd4713f402f396c19cda6eb0bdfc6aba04651"
+          },
+          {
+            "bytes": 457,
+            "path": ".agents/skills/oracle-local/SKILL.md#metadata",
+            "sha256": "b2c54dc408cc0d07f759bd8ff42caa303dad3b15c9efdca616d8cc1b0ac320e3"
+          },
+          {
+            "bytes": 190,
+            "path": ".agents/skills/prototype/SKILL.md#metadata",
+            "sha256": "ab60c9b47319ecb80b6138509f0c2492784ed6dc4b4235d8d0e03af8e6f737c4"
+          },
+          {
+            "bytes": 248,
+            "path": ".agents/skills/research/SKILL.md#metadata",
+            "sha256": "95fa61b28eb3ff1a0b7c8bbddff1dcc228644eca7cbaab942c5edffbe15d6cb8"
+          },
+          {
+            "bytes": 154,
+            "path": ".agents/skills/tdd/SKILL.md#metadata",
+            "sha256": "450c8a600795732c075d1e936356c37e80c3a689aecb330e9cd4750cead55b70"
+          },
+          {
+            "bytes": 123,
+            "path": ".agents/skills/writing-for-agents/SKILL.md#metadata",
+            "sha256": "7dde1dc51729f8545e9b7f8efc52f49a69ac7e4e8c4d5a8a5805499417d44830"
+          }
+        ],
+        "kind": "advertised_name_description"
+      },
+      "skill_resources": {
+        "bytes": 109355,
+        "files": [
+          {
+            "bytes": 5574,
+            "path": ".agents/skills/code-review/SKILL.md",
+            "sha256": "eb6093acb425665f687aba6ae12f1a4bd4da02957363e76504790b035dcee2c2"
+          },
+          {
+            "bytes": 2553,
+            "path": ".agents/skills/codebase-design/DEEPENING.md",
+            "sha256": "f3dd099ce99289bd213914d8ee3e2429b78309c3957ca4583f7659551b1d53c1"
+          },
+          {
+            "bytes": 2698,
+            "path": ".agents/skills/codebase-design/DESIGN-IT-TWICE.md",
+            "sha256": "e08cc41c8a67064bd63d3e251332c997bc47bf8de9be857c9fb58b4217cb681c"
+          },
+          {
+            "bytes": 6446,
+            "path": ".agents/skills/codebase-design/SKILL.md",
+            "sha256": "2c20617f87ec8af6a434859f381b2f061a69b530444e74eb39e78bb016a6d1e2"
+          },
+          {
+            "bytes": 8658,
+            "path": ".agents/skills/diagnosing-bugs/SKILL.md",
+            "sha256": "d89cf336a15d5af43af51e18c9eb86608ed4d6d720a05d712e058243af2404f8"
+          },
+          {
+            "bytes": 1316,
+            "path": ".agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh",
+            "sha256": "35103539fc36873eea36074769ad454f9379d6fc8b2dc0e26ce987fd3bfe5503"
+          },
+          {
+            "bytes": 3123,
+            "path": ".agents/skills/domain-modeling/ADR-FORMAT.md",
+            "sha256": "5938aa4bdae5b84b02dce42a21011303f7078cf84bdad81b3561d8bd1534dfb3"
+          },
+          {
+            "bytes": 2494,
+            "path": ".agents/skills/domain-modeling/CONTEXT-FORMAT.md",
+            "sha256": "51e7a411ae917a059a72c8250fc6eac62e7d541d441ccd8652456af8c44f636a"
+          },
+          {
+            "bytes": 3411,
+            "path": ".agents/skills/domain-modeling/SKILL.md",
+            "sha256": "fc5cd57ca0fab5cbaff42f1bd57d7217669db13a0a9c7a4a1c28e46cd2d58eea"
+          },
+          {
+            "bytes": 157,
+            "path": ".agents/skills/grill-me/SKILL.md",
+            "sha256": "caaf8b8de1684f96e26b28f3c29189db5c89cce4b73e1c93d86164f66ef88637"
+          },
+          {
+            "bytes": 43,
+            "path": ".agents/skills/grill-me/agents/openai.yaml",
+            "sha256": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94"
+          },
+          {
+            "bytes": 247,
+            "path": ".agents/skills/grill-with-docs/SKILL.md",
+            "sha256": "7de372c13488f1ee96cc11cd8907b56b6809cc93eef776eeddd37de6b6cbe3fe"
+          },
+          {
+            "bytes": 43,
+            "path": ".agents/skills/grill-with-docs/agents/openai.yaml",
+            "sha256": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94"
+          },
+          {
+            "bytes": 1921,
+            "path": ".agents/skills/grilling/SKILL.md",
+            "sha256": "f0596f6b01bf15857a2f237f1243cb70e38663d6bf44f13955c83fb0263ca5bb"
+          },
+          {
+            "bytes": 1136,
+            "path": ".agents/skills/handoff/SKILL.md",
+            "sha256": "b6976f8159ee2d55c4810f955bbf6e16183c80ffcaff6f9627c0d7b6fa96fb05"
+          },
+          {
+            "bytes": 43,
+            "path": ".agents/skills/handoff/agents/openai.yaml",
+            "sha256": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94"
+          },
+          {
+            "bytes": 8484,
+            "path": ".agents/skills/improve-codebase-architecture/HTML-REPORT.md",
+            "sha256": "8ffc818a39dab888e746ea12dda274945a81ba88c08324659675b2b2bd9f37a9"
+          },
+          {
+            "bytes": 7222,
+            "path": ".agents/skills/improve-codebase-architecture/SKILL.md",
+            "sha256": "fdc47dd071d99a322febf37c1aa0f8b5c3a79ab8a2d5798e5db3e05a1817a56c"
+          },
+          {
+            "bytes": 43,
+            "path": ".agents/skills/improve-codebase-architecture/agents/openai.yaml",
+            "sha256": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94"
+          },
+          {
+            "bytes": 9698,
+            "path": ".agents/skills/oracle-local/SKILL.md",
+            "sha256": "a9190762f3ebba6c49281a7c44ef474d6667de20f92086fe81a6e2286d56b6c3"
+          },
+          {
+            "bytes": 6036,
+            "path": ".agents/skills/prototype/LOGIC.md",
+            "sha256": "f61c7d249e786a79ef289018901c348271e1798dd0b0bc5607b5c6f4d4a01ab9"
+          },
+          {
+            "bytes": 2630,
+            "path": ".agents/skills/prototype/SKILL.md",
+            "sha256": "3ca5f9769b3f6ab1e43e45ad4ae3713af811c23ade1c8c9ae7c450bd0819b254"
+          },
+          {
+            "bytes": 6913,
+            "path": ".agents/skills/prototype/UI.md",
+            "sha256": "723211e878acbc7b6ff09755263f3295cde724ba902ff0064da41eed51d45ad3"
+          },
+          {
+            "bytes": 832,
+            "path": ".agents/skills/research/SKILL.md",
+            "sha256": "1f629e18ab899412683bc6a1c4efb4339999e27c2fdac328f26ee10a8c031d33"
+          },
+          {
+            "bytes": 3324,
+            "path": ".agents/skills/retro/SKILL.md",
+            "sha256": "07bc9a2801d4ae94b6514854d4eb9618ad29cbedceb6c8c0381a99bc761dc25f"
+          },
+          {
+            "bytes": 43,
+            "path": ".agents/skills/retro/agents/openai.yaml",
+            "sha256": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94"
+          },
+          {
+            "bytes": 3832,
+            "path": ".agents/skills/tdd/SKILL.md",
+            "sha256": "c54c63cb5e45744c6b502e04d50b750606e2785683ecd48225112051a9faa0a8"
+          },
+          {
+            "bytes": 1481,
+            "path": ".agents/skills/tdd/mocking.md",
+            "sha256": "3ceb807fdf4a47d6a93d4d9a891e5ba6d362a6247bd08adc451feebfc17361ef"
+          },
+          {
+            "bytes": 2214,
+            "path": ".agents/skills/tdd/tests.md",
+            "sha256": "859f9e592c188fda4fc7277dd180e4ce9c7a2e13f6efe1f6f29eccc9d28c106a"
+          },
+          {
+            "bytes": 2745,
+            "path": ".agents/skills/to-spec/SKILL.md",
+            "sha256": "07918383cb47ec71a0c60d51d7f74123874b5733a7cb9be34f469652725ecba0"
+          },
+          {
+            "bytes": 43,
+            "path": ".agents/skills/to-spec/agents/openai.yaml",
+            "sha256": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94"
+          },
+          {
+            "bytes": 394,
+            "path": ".agents/skills/wait-what/SKILL.md",
+            "sha256": "e3f44e3ccbc0e7b62f20ba70b295fc9c9f4aa3f96c77168faee1c71bacbf4215"
+          },
+          {
+            "bytes": 43,
+            "path": ".agents/skills/wait-what/agents/openai.yaml",
+            "sha256": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94"
+          },
+          {
+            "bytes": 2629,
+            "path": ".agents/skills/writing-for-agents/SKILL-MECHANICS.md",
+            "sha256": "c768e6307c7c10728c401c213f2c4ba71c542127eeb7ad2956aabd15a0fa0059"
+          },
+          {
+            "bytes": 10886,
+            "path": ".agents/skills/writing-for-agents/SKILL.md",
+            "sha256": "551adca942227b44192edba88acd4e8db911f0121ce58ad16944ccf6a896a74a"
+          }
+        ],
+        "kind": "installed_on_demand"
+      }
+    },
+    "checks": {
+      "broken_references": [],
+      "changed_files": [],
+      "general_guidelines_copies": 1,
+      "global_rules_complete": true,
+      "missing_files": [],
+      "repeat_install_identical": true,
+      "unexpected_files": [],
+      "user_content_preserved": true
+    },
+    "fixture_digest": "12afefb391f2c320b2e8758467e2c315a3d25ca8d32c4525863891b7f5a6e81f",
+    "observed_startup": {
+      "reason": "Offline checks measure installed files; live sessions measure startup tokens and discovery.",
+      "status": "unavailable"
+    },
+    "schema_version": 1,
+    "skill_metadata_method": "advertised",
+    "source_revision": "20a19f9"
+  },
+  "missing_evidence": [
+    "startup_tokens and token_usage (live OpenCode sessions)",
+    "rule_discovery and adherence (live OpenCode sessions)"
+  ],
+  "run_url": "https://github.com/doberkofler/personal-agent-config/actions/runs/51311071585",
+  "schema_version": 1,
+  "status": "passed",
+  "violations": []
+}
