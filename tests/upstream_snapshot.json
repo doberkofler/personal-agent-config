@@ -1,0 +1,25 @@
+{
+  "repository": "https://github.com/mattpocock/skills",
+  "snapshot": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+  "skills": {
+    "grill-me": {
+      "SKILL.md": "caaf8b8de1684f96e26b28f3c29189db5c89cce4b73e1c93d86164f66ef88637"
+    },
+    "grill-with-docs": {
+      "SKILL.md": "7de372c13488f1ee96cc11cd8907b56b6809cc93eef776eeddd37de6b6cbe3fe"
+    },
+    "grilling": {
+      "SKILL.md": "f0596f6b01bf15857a2f237f1243cb70e38663d6bf44f13955c83fb0263ca5bb"
+    },
+    "handoff": {
+      "SKILL.md": "b6976f8159ee2d55c4810f955bbf6e16183c80ffcaff6f9627c0d7b6fa96fb05"
+    },
+    "research": {
+      "SKILL.md": "1f629e18ab899412683bc6a1c4efb4339999e27c2fdac328f26ee10a8c031d33"
+    },
+    "writing-for-agents": {
+      "SKILL-MECHANICS.md": "c768e6307c7c10728c401c213f2c4ba71c542127eeb7ad2956aabd15a0fa0059",
+      "SKILL.md": "551adca942227b44192edba88acd4e8db911f0121ce58ad16944ccf6a896a74a"
+    }
+  }
+}

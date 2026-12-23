@@ -6,7 +6,7 @@ import unittest
 
 
 def main() -> int:
-    """Require every applicable test to run, including the network provenance check."""
+    """Require every applicable test to run, including the offline provenance check."""
     suite = unittest.defaultTestLoader.discover("tests", top_level_dir=".")
     result = unittest.TextTestRunner().run(suite)
     if not result.wasSuccessful() or not result.testsRun:

@@ -197,7 +197,10 @@ python3 sync_ai_rules.py --check
 
 Verification checks pinned tool versions, Ruff formatting and linting, strict mypy, and the test suite.
 Coverage includes branches and subprocesses, with an 80% minimum combined score.
-The provenance test downloads a pinned public snapshot from GitHub. Missing tools and skipped required tests fail.
+The provenance test compares local verbatim skills with committed retained-payload hashes for the
+pinned upstream snapshot and runs offline. Run `python -m tests.test_provenance_verbatim --online`
+when network access is available to re-verify those hashes against GitHub. Missing tools and skipped
+required tests fail.
 Distribution integrity and synchronization must both report `ok` after syncing distribution changes.
 The installer needs no quality tools. TypeScript examples remain documentation-only.
 

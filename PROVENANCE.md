@@ -47,9 +47,11 @@ generations is reported as a malformed block and left untouched.
 
 `Verbatim` below means every retained payload file matched the audited snapshot.
 It does not include the intentionally omitted `agents/` sidecars. Each listed
-skill is checked against that snapshot by
-[`tests/test_provenance_verbatim.py`](tests/test_provenance_verbatim.py) when
-network access is available; the test is skipped offline.
+skill is checked offline against retained-payload hashes committed for that snapshot in
+[`tests/upstream_snapshot.json`](tests/upstream_snapshot.json) by
+[`tests/test_provenance_verbatim.py`](tests/test_provenance_verbatim.py). Run
+`python -m tests.test_provenance_verbatim --online` to re-verify those hashes against the pinned
+upstream snapshot when network access is available.
 
 All files in the verbatim and adapted skill directories listed below are covered
 by the upstream MIT license reproduced in
