@@ -127,11 +127,13 @@ TARGETS = {
         "commands": HOME / ".codex" / "prompts",
         "skills": HOME / ".agents" / "skills",
         "config": HOME / ".codex" / "config.toml",
+        "override": HOME / ".codex" / "AGENTS.override.md",
     },
     "pi": {
         "rules": HOME / ".pi" / "agent" / "AGENTS.md",
         "commands": HOME / ".pi" / "agent" / "prompts",
         "skills": HOME / ".agents" / "skills",
+        "override": HOME / ".pi" / "agent" / "AGENTS.override.md",
     },
 }
 
@@ -1087,6 +1089,23 @@ def warn_opencode_skill_overrides(repo: Path, agents: tuple[str, ...]) -> None:
         print(f"    {name}")
 
 
+def warn_global_rule_overrides(agents: tuple[str, ...]) -> None:
+    """Warn about global override files that shadow the installed rules."""
+    for agent in agents:
+        path = TARGETS[agent].get("override")
+        if path is None or not path.is_file():
+            continue
+        if agent == "codex":
+            try:
+                content = path.read_bytes().decode("utf-8", errors="replace")
+            except OSError:
+                content = "unknown"
+            if not content.strip():
+                continue
+        print(f"\nWARNING: {path} shadows the installed global rules for {agent}.")
+        print("    The installer leaves override files unchanged; remove it to use the synced AGENTS.md.")
+
+
 def print_summary(plan: Plan, repo: Path, agents: tuple[str, ...]) -> None:
     """Summarize payload counts and installation locations."""
     print()
@@ -1126,6 +1145,7 @@ def do_sync(*, force: bool, agents: tuple[str, ...], dry_run: bool) -> int:
 
     if dry_run:
         print_plan(plan, dry_run=True)
+        warn_global_rule_overrides(agents)
         return 0
 
     if plan.conflicts:
@@ -1145,6 +1165,7 @@ def do_sync(*, force: bool, agents: tuple[str, ...], dry_run: bool) -> int:
 
     print_summary(plan, repo, agents)
     warn_opencode_skill_overrides(repo, agents)
+    warn_global_rule_overrides(agents)
     print(f"\nrecorded {sha} in {MANIFEST_FILE}")
     print("done.")
     return 0
@@ -1512,6 +1533,7 @@ def do_check() -> int:
             for relative in getattr(report, label):
                 print(f"  {label:<10} {abs_from_home(relative)}")
         print(f"  status     {'sync required' if report.sync_required else 'ok'}")
+        warn_global_rule_overrides(manifest.installed_agents)
         problem = report.integrity_drift or report.sync_required
 
     print()

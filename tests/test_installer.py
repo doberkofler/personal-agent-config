@@ -313,6 +313,41 @@ class RulesTests(InstallerTestCase):
         self.assertNotIn("truncate", result.stdout)
         self.assertEqual("project_doc_max_bytes = 1\n", config.read_text(encoding="utf-8"))
 
+    def test_global_override_files_warn_and_remain_unchanged(self) -> None:
+        overrides = {
+            self.fx.home / ".codex/AGENTS.override.md": "CODEX OVERRIDE\n",
+            self.fx.home / ".pi/agent/AGENTS.override.md": "PI OVERRIDE\n",
+        }
+        for path, content in overrides.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+
+        dry_run = self.fx.run("--dry-run")
+        self.assertEqual(0, dry_run.returncode, dry_run.stderr)
+        result = self.fx.run()
+        self.assertEqual(0, result.returncode, result.stderr)
+        check = self.fx.run("--check")
+        self.assertEqual(0, check.returncode, check.stderr)
+
+        for path, content in overrides.items():
+            with self.subTest(path=path):
+                self.assertIn(f"{path} shadows the installed global rules", dry_run.stdout)
+                self.assertIn(f"{path} shadows the installed global rules", result.stdout)
+                self.assertIn(f"{path} shadows the installed global rules", check.stdout)
+                self.assertEqual(content, path.read_text(encoding="utf-8"))
+                self.assertNotIn(str(path.relative_to(self.fx.home)), self.fx.manifest()["files"])
+
+    def test_empty_codex_override_does_not_warn(self) -> None:
+        override = self.fx.home / ".codex/AGENTS.override.md"
+        override.parent.mkdir(parents=True)
+        override.write_text(" \n\t\n", encoding="utf-8")
+
+        result = self.fx.run("--agent", "codex")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("shadows", result.stdout)
+        self.assertEqual(" \n\t\n", override.read_text(encoding="utf-8"))
+
     def test_locally_modified_rules_block_is_refused_then_forced(self) -> None:
         self.assertEqual(0, self.fx.run().returncode)
         path = self.fx.rules("opencode")
