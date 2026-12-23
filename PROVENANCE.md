@@ -422,6 +422,9 @@ through a separate global instructions loader without the project byte budget, s
 installer does not warn about `project_doc_max_bytes` for its global file. That limit applies
 to project instructions, which default to 32 KiB ([Codex project loader](https://github.com/openai/codex/blob/254fb6369c0ee81c68cdcf0c996116e7156410a4/codex-rs/core/src/agents_md.rs),
 [global loader](https://github.com/openai/codex/blob/254fb6369c0ee81c68cdcf0c996116e7156410a4/codex-rs/codex-home/src/instructions/mod.rs)).
+The installer reports Codex and Pi global overrides without modifying them. Pi loads
+`~/.pi/agent/AGENTS.override.md` before `AGENTS.md` and has no documented byte limit in its
+[resource loader](https://github.com/earendil-works/pi/blob/24110871cb139a4a4cfb77fcec32cc6ceb147708/packages/coding-agent/src/core/resource-loader.ts).
 Codex custom prompts are deprecated, but remain a compatibility distribution target.
 
 After changing `docs/`, `commands/`, `skills/`, or distribution behavior:

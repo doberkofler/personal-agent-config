@@ -74,7 +74,11 @@ Load optional examples and expertise on demand.
   for new files, direct patches and shell edits. Reject missing, late, duplicated or substituted standards.
 - [x] [Check customer joins with SQLite](scripts/benchmark_sql.py).
   Verify unmatched customers, duplicate totals, NULLs and empty tables. Preserve historical scores.
-- [ ] Verify discovery, overrides, and size limits for each supported agent version.
+- [x] Verify OpenCode 2.6.7 discovery, `CLAUDE.md` fallback, duplicate detection, 32/64 KiB delivery
+  and built-in prompt preservation with scripted requests.
+- [x] Document discovery, overrides and size limits for each supported agent, and warn about
+  Codex and Pi global override files without modifying them.
+- [ ] Verify Claude Code, Codex and Pi runtime discovery, overrides and size limits when available.
 - [x] Keep Oracle coding standards separate from the `oracle-local` database workflow.
 - [ ] Run the 13 OpenCode tasks against the pinned reference with all six global documents.
   Compare token use, rule loading, adherence and task outcomes.

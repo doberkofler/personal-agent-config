@@ -37,6 +37,18 @@ compatibility source; using it avoids a second copy in its native skills directo
 
 Requires `git` and Python 3.
 
+### Instruction discovery and limits
+
+| Agent | Discovery | Limits | Overrides | Verification |
+| --- | --- | --- | --- | --- |
+| OpenCode V2 2.6.7 | `~/.config/opencode/AGENTS.md`, then workspace ancestors and nested files on read; configured `instructions` appended | No documented global truncation limit; 32 and 64 KiB files delivered completely | No global override filename; `CLAUDE.md` fallback when `AGENTS.md` is absent; config can add duplicates | Scripted loopback delivery on 2.6.7 |
+| Claude Code | `~/.claude/CLAUDE.md`; project/local ancestors at launch and subdirectories on demand; native `AGENTS.md` support depends on version and settings | Warns at 40,000 characters with a 200K context; skips files over 4 MiB; on-demand files truncate at 40,000–200,000 characters | No global override filename; imports, rules and settings can add, exclude or replace discovery | [Documentation](https://code.claude.com/docs/en/memory) reviewed; runtime unverified |
+| Codex | `$CODEX_HOME/AGENTS.md` (default `~/.codex`), then project root to cwd with one file per directory | `project_doc_max_bytes` (default 32 KiB) limits project instructions only; the global loader has no project budget | Non-empty global `AGENTS.override.md` shadows global rules; project override replaces `AGENTS.md` per directory; installer warns | [Loader source](https://github.com/openai/codex/blob/254fb6369c0ee81c68cdcf0c996116e7156410a4/codex-rs/codex-home/src/instructions/mod.rs) reviewed; runtime unverified |
+| Pi | `~/.pi/agent/AGENTS.md`, then ancestors; candidates are `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD` | No byte limit found in the resource loader | Existing global `AGENTS.override.md` shadows global rules; installer warns | [Loader source](https://github.com/earendil-works/pi/blob/24110871cb139a4a4cfb77fcec32cc6ceb147708/packages/coding-agent/src/core/resource-loader.ts) reviewed; runtime unverified |
+
+Installer sync and check operations report shadowing override files without modifying them.
+OpenCode discovery follows its [instructions documentation](https://opencode.ai/docs/rules).
+
 ### Release install (recommended)
 
 Every release publishes a source archive and its SHA-256 checksum under
