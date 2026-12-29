@@ -1,0 +1,50 @@
+{
+  "agent": "opencode",
+  "cleared_cases": [
+    "plsql-private-procedure"
+  ],
+  "completed_at": "2026-12-29T22:17:18.540034+00:00",
+  "confirmed_cases": [],
+  "environment": {
+    "measurement_method": "opencode-raw-slots-v1",
+    "model": "deepseek/deepseek-flash",
+    "opencode_version": "2.7.0",
+    "settings_digest": "ac809b6d4264c301422803cf0d0f1792270eec2b4b9dbbf1fd6ed5d479734521"
+  },
+  "flagged_cases": [
+    "plsql-private-procedure"
+  ],
+  "history": {
+    "agent": "opencode",
+    "label": "decision",
+    "recorded_at": "2026-12-29T22:17:18.540034+00:00",
+    "revision": "dfb17df0f73fe64523f5f8752f4b3dbd2b68be30",
+    "run_attempt": "1",
+    "run_id": "local-20261229T220606626976Z",
+    "run_url": "",
+    "schema_version": 1,
+    "trigger": "local",
+    "workflow": "local"
+  },
+  "inputs": {
+    "cases": "f88a2f62a97e060c4b16882b40bf56a37c63766ada80b396146be8e7869b3ba1",
+    "distribution": "5a8789a7b7526547d02a00dc9c5e1d8f9cd657a0495b7d46da13b84abc94208c",
+    "installer": "b3443b8cad166f13e6484bb36b53c5056b3d26f35d855e1bbfdee47ffe282e38",
+    "policy": "30b365e20fef07efc94ac8e8c3d60053a287da4a77b4a7c784a3279809b02e86",
+    "reference_revision": "2ee26e1d1bb056179cd954f3cf20b4447f810648",
+    "scorer": "36f5a8271ceb46cb8854df09d14c525ba3fe2d7331b106b5563b19c4934e7999"
+  },
+  "kind": "live-decision",
+  "missing": [],
+  "mode": "full",
+  "repetitions": 3,
+  "schema_version": 2,
+  "status": "pass",
+  "violations": [
+    {
+      "code": "task_pass_regressed",
+      "message": "task passes fell from 3 to 0",
+      "target": "opencode.plsql-private-procedure"
+    }
+  ]
+}
