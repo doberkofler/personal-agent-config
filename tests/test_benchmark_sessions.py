@@ -15,7 +15,7 @@ import textwrap
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast, override
 from unittest.mock import patch
@@ -1524,14 +1524,20 @@ class LiveCommandTests(unittest.TestCase):
     def test_suite_resume_passes_matching_previous_evidence(self) -> None:
         output_dir = self.root / "resume"
         partial = _evidence(status="incomplete", missing=("probe.reference: simulated",))
+        now = datetime.now(UTC)
         partial = replace(
             partial,
+            run=replace(
+                partial.run,
+                started_at=(now - timedelta(minutes=5)).isoformat(),
+                completed_at=now.isoformat(),
+            ),
             environment=replace(
                 partial.environment,
                 settings_digest=benchmark_sessions._settings_digest("test/model"),  # noqa: SLF001 - fixture setup.
             ),
         )
-        final = _evidence()
+        final = replace(_evidence(), run=partial.run)
         _write_json(output_dir / "initial-evidence.json", partial.to_obj())
         with (
             patch.object(benchmark_sessions, "current_inputs", return_value=final.inputs),
