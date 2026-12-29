@@ -267,6 +267,9 @@ Testing theme-dependent UI with the app's theme is local policy.
 `sql-plsql-rules.md` requires uppercase keywords and lowercase non-keyword code,
 with case preserved in quoted identifiers and string literals. This is local formatting
 policy, not an Oracle requirement.
+The local policy assumes `PLW-07203` is enabled and defaults to `NOCOPY` when safe.
+It requires identical parameter declarations, including `NOCOPY` (`PLW-05000`).
+See [Oracle Database 19c compiler warnings](https://docs.oracle.com/en/database/oracle/oracle-database/19/errmg/PLW-05000.html).
 The examples follow the Oracle Database 19c PL/SQL Language Reference for
 [parameter modes](https://docs.oracle.com/en/database/oracle/oracle-database/19/lnpls/subprogram-parameters.html),
 [return values](https://docs.oracle.com/en/database/oracle/oracle-database/19/lnpls/RETURN-statement.html),

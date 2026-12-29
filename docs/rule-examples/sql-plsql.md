@@ -33,13 +33,37 @@ l_old_accounts account_tt;
 CREATE OR REPLACE TYPE customer_ot AS OBJECT (...);
 ```
 
+## Matching package parameters
+
+```sql
+-- Package spec
+/**
+*	Clear the accounts and report how many were removed.
+*	@param p_accounts_inout  Accounts to clear; empty on success.
+*	@param p_message_out     Summary of the removal.
+*/
+PROCEDURE clear_accounts
+	( p_accounts_inout  IN OUT NOCOPY account_tt
+	, p_message_out     OUT NOCOPY VARCHAR2 );
+
+-- Package body
+PROCEDURE clear_accounts
+	( p_accounts_inout  IN OUT NOCOPY account_tt
+	, p_message_out     OUT NOCOPY VARCHAR2 )
+IS
+BEGIN
+	p_message_out := 'Accounts removed: ' || p_accounts_inout.COUNT;
+	p_accounts_inout.DELETE;
+END clear_accounts;
+```
+
 ## Standalone procedure
 
 ```sql
 CREATE OR REPLACE
 PROCEDURE format_account
 	( p_account_id  accounts.account_id%TYPE
-	, p_result_out  OUT VARCHAR2 )
+	, p_result_out  OUT NOCOPY VARCHAR2 )
 IS
 	k_missing_id CONSTANT pls_integer := -20042;
 

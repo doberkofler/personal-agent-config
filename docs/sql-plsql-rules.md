@@ -1,23 +1,23 @@
 # SQL & PL/SQL Coding Standards
 
-For naming, standalone procedures, control flow, errors and query layout, see the optional
-[SQL and PL/SQL examples](rule-examples/sql-plsql.md) beside this rules file.
+For naming, parameters, standalone procedures, control flow, errors and query layout,
+see the [SQL and PL/SQL examples](rule-examples/sql-plsql.md).
 
 ## File Naming Conventions
 
-| File Type                              | Extension |
-| -------------------------------------- | --------- |
-| Package spec                           | `.pkg`    |
-| Package body                           | `.pkb`    |
-| Procedure                              | `.prc`    |
-| Function                               | `.fnc`    |
-| Object type spec (and optionally body) | `.typ`    |
-| Object type body                       | `.tyb`    |
-| Stored Java procedure                  | `.sjp`    |
-| Stored Java function                   | `.sjf`    |
-| Trigger                                | `.trg`    |
-| Other PL/SQL                           | `.pls`    |
-| Other SQL                              | `.sql`    |
+| File Type | Extension |
+| --- | --- |
+| Package spec | `.pkg` |
+| Package body | `.pkb` |
+| Procedure | `.prc` |
+| Function | `.fnc` |
+| Object type spec (and optionally body) | `.typ` |
+| Object type body | `.tyb` |
+| Stored Java procedure | `.sjp` |
+| Stored Java function | `.sjf` |
+| Trigger | `.trg` |
+| Other PL/SQL | `.pls` |
+| Other SQL | `.sql` |
 
 - Maintain versioned text files. Avoid direct edits in TOAD or SQL Developer.
 - Keep package specs and bodies in **separate files** so body changes can be deployed independently.
@@ -30,25 +30,25 @@ Require scope and a meaningful primary identifier. Add other markers only to res
 
 ### Scope and type prefixes
 
-| Prefix | Type                   | Example          |
-| ------ | ---------------------- | ---------------- |
-| `k_`   | Constant               | `k_mailhost`     |
-| `g_`   | Package-level variable | `g_loop_count`   |
-| `l_`   | Local variable         | `l_loop_count`   |
-| `p_`   | Parameter              | `p_account_id`   |
-| `c_`   | Cursor                 | `c_employees`    |
-| `cp_`  | Cursor parameter       | `cp_employee_id` |
-| `r_`   | Record                 | `r_employee`     |
+| Prefix | Type | Example |
+| --- | --- | --- |
+| `k_` | Constant | `k_mailhost` |
+| `g_` | Package-level variable | `g_loop_count` |
+| `l_` | Local variable | `l_loop_count` |
+| `p_` | Parameter | `p_account_id` |
+| `c_` | Cursor | `c_employees` |
+| `cp_` | Cursor parameter | `cp_employee_id` |
+| `r_` | Record | `r_employee` |
 
 ### Parameter suffixes (`IN` is the default)
 
-Declare `OUT` and `IN OUT` explicitly. The suffix alone does not set the parameter mode.
+Declare `OUT` and `IN OUT` explicitly. Suffixes do not set modes.
 
-| Suffix   | Direction |
-| -------- | --------- |
-| _(none)_ | `IN`      |
-| `_out`   | `OUT`     |
-| `_inout` | `IN OUT`  |
+| Suffix | Direction |
+| --- | --- |
+| _(none)_ | `IN` |
+| `_out` | `OUT` |
+| `_inout` | `IN OUT` |
 
 ### Private Subprogram Suffix
 
@@ -311,6 +311,18 @@ Indent continuation lines. For formal calls, follow the declaration layout with 
 - Keep the required package section separators. Omit other decorative ASCII art.
 
 ## PL/SQL Programming Guidelines
+
+### Parameter Passing
+
+- Assume `PLW-07203` is enabled. Never suppress it just to silence the warning.
+- Default to `NOCOPY` for `OUT` and `IN OUT`, especially records, collections, `VARCHAR2` and LOBs.
+  Omit it only if aliasing or partial changes on exception make passing by reference unsafe. Document why.
+
+### Signature Consistency
+
+Keep parameter declarations identical in package specs and bodies, including names, order, modes,
+types, defaults and `NOCOPY` (`PLW-05000`).
+Apply this to private forward declarations and definitions too. Update and verify both together.
 
 ### Conditional Statements
 
