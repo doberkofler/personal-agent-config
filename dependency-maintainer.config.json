@@ -1,0 +1,4 @@
+{
+	"description": "Agent configuration and benchmark fixtures.",
+	"exclude": ["benchmarks/cases/mui-theme-tokens/fixture"]
+}
